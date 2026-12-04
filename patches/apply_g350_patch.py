@@ -73,9 +73,14 @@ s = s.replace(
 )
 open(p, "w").write(s)
 
-# 5. osw_linux.cpp: default to Joypad mode (Auto-Aim) & Vibration ON on first run
+# 5. osw_linux.cpp: allow 480x360 & 512x384 in video mode string list + default Joypad & Vibration ON
 p = "port/linux/platform/osw_linux.cpp"
 s = open(p).read()
+s = s.replace(
+    "if ((vm.flags & rwVIDEOMODEEXCLUSIVE) && vm.width >= 640 && vm.height >= 480)",
+    "if ((vm.flags & rwVIDEOMODEEXCLUSIVE) && vm.width >= 480 && vm.height >= 360)",
+    1,
+)
 s = s.replace(
     "    FrontEndMenuManager.LoadSettings();",
     '    FrontEndMenuManager.LoadSettings();\n    int joyInit = 0;\n    if (!PortSettingsGetInt("GTA:San Andreas", "JoypadInit", &joyInit) || !joyInit) {\n        FrontEndMenuManager.m_ControlMethod = 1;\n        FrontEndMenuManager.m_PrefsUseVibration = 1;\n        PortSettingsSetInt("GTA:San Andreas", "JoypadInit", 1);\n    }',
@@ -216,6 +221,7 @@ void LoadG350Controls() {
     g350Layout.veh[14] = GB_DOWN;
 
     FILE *f = fopen("controls.ini", "r");
+    if (!f) f = fopen("../controls.ini", "r");
     if (!f) {
         fprintf(stderr, "controls: no controls.ini, using PS2 Classic defaults\\n");
         return;
