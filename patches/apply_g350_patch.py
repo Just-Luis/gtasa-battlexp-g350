@@ -6,12 +6,24 @@ os.chdir(os.path.expanduser("~/gtasa-pc-matching"))
 # Reset modified files cleanly so the patch is always idempotent
 subprocess.check_call([
     "git", "checkout", "--",
+    "port/linux/CMakeLists.txt",
     "port/linux/platform/platform.h",
     "port/linux/platform/window_null.cpp",
     "port/linux/platform/window_sdl2.cpp",
     "port/linux/platform/osw_linux.cpp",
     "src/Game/Core/Pad.cpp",
+    "src/Game/Renderer/clouds.cpp",
 ])
+
+# 0. CMakeLists.txt: optimize specifically for BattleXP G350's in-order Cortex-A35 + ThinLTO
+p = "port/linux/CMakeLists.txt"
+s = open(p).read()
+s = s.replace(
+    "set(GTASA_ARCH_COMPILE_OPTIONS -ffp-contract=off)",
+    "set(GTASA_ARCH_COMPILE_OPTIONS -ffp-contract=off -mcpu=cortex-a35 -flto=thin)\n  add_link_options(-fuse-ld=lld -flto=thin)",
+    1,
+)
+open(p, "w").write(s)
 
 # 1. platform.h: declare PortPadRumble
 p = "port/linux/platform/platform.h"
@@ -49,7 +61,17 @@ s = s.replace(
 )
 open(p, "w").write(s)
 
-# 4. osw_linux.cpp: default to Joypad mode (Auto-Aim) & Vibration ON on first run
+# 4. clouds.cpp: skip expensive volumetric clouds when Visual FX Quality is Low
+p = "src/Game/Renderer/clouds.cpp"
+s = open(p).read()
+s = s.replace(
+    "void CClouds::VolumetricCloudsRender()\n{",
+    "void CClouds::VolumetricCloudsRender()\n{\n#ifdef PLATFORM_LINUX\n    if (g_fx.GetFxQuality() == FX_QUALITY_LOW)\n        return;\n#endif",
+    1,
+)
+open(p, "w").write(s)
+
+# 5. osw_linux.cpp: default to Joypad mode (Auto-Aim) & Vibration ON on first run
 p = "port/linux/platform/osw_linux.cpp"
 s = open(p).read()
 s = s.replace(
@@ -59,8 +81,9 @@ s = s.replace(
 )
 open(p, "w").write(s)
 
-# 5. window_sdl2.cpp:
+# 6. window_sdl2.cpp:
 #    - Guard SDL 2.24+ virtual joystick test helpers for Ubuntu 22.04 SDL 2.0.20
+#    - Add 480x360 (75%) and 512x384 (80%) internal render resolutions in Display Setup
 #    - Add SDL_INIT_HAPTIC + rumble diagnostics & startup pulse
 #    - Debounced Start=Menu (250ms), Select+Start & FN+X=Quit, clean Menu Nav
 #    - Clean 1-to-1 controls.ini loader defaulting to PS2 Classic layout
@@ -88,6 +111,18 @@ s = s.replace(
     1,
 )
 
+# Add 480x360 and 512x384 scaled render modes for Mali-G31 performance
+s = s.replace(
+    "    {640, 480},   {800, 600},",
+    "    {480, 360},   {512, 384},   {640, 480},   {800, 600},",
+    1,
+)
+s = s.replace(
+    "    if (width < 640 || height < 480 || count >= maxModes)",
+    "    if (width < 480 || height < 360 || count >= maxModes)",
+    1,
+)
+
 # Enable SDL_INIT_HAPTIC
 s = s.replace(
     "SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER)",
@@ -95,7 +130,6 @@ s = s.replace(
     1,
 )
 
-# Add controls.ini parser & 1-to-1 button mapper right after TRIGGER_PRESSED
 controls_code = """const int TRIGGER_PRESSED = 32767 * 3 / 10;
 
 enum G350Btn {
@@ -106,10 +140,6 @@ enum G350Btn {
 };
 
 struct G350Layout {
-    // DirectInput button indices 0..15 (matching ControllerConfig.cpp default joypad)
-    // 0:Fire  1:Accel/Sprint  2:Brake/Jump  3:EnterExit  4:WepPrev/LookL  5:WepNext/LookR
-    // 6:Phone/FireAlt  7:Aim/Handbrake  8:Camera  9:Crouch/Horn  10:LookBeh/SubMission
-    // 11:unused(Start)  12:Up/RadioUp  13:Right/ConvYes  14:Down/RadioDown  15:Left/ConvNo
     G350Btn foot[16];
     G350Btn veh[16];
     bool loaded;
@@ -153,43 +183,42 @@ void LoadG350Controls() {
     g350Layout.loaded = true;
     memset(g350Layout.foot, 0, sizeof(g350Layout.foot));
     memset(g350Layout.veh, 0, sizeof(g350Layout.veh));
-    // Default: authentic PS2 Classic layout (1-to-1)
-    g350Layout.foot[0]  = GB_B;      // Fire
-    g350Layout.foot[1]  = GB_A;      // Sprint
-    g350Layout.foot[2]  = GB_X;      // Jump
-    g350Layout.foot[3]  = GB_Y;      // Enter/Exit
-    g350Layout.foot[4]  = GB_L2;     // WeaponPrev
-    g350Layout.foot[5]  = GB_R2;     // WeaponNext
-    g350Layout.foot[6]  = GB_L1;     // AnswerPhone / AltFire
-    g350Layout.foot[7]  = GB_R1;     // Aim / Lock-On
-    g350Layout.foot[8]  = GB_SELECT; // Camera
-    g350Layout.foot[9]  = GB_L3;     // Crouch
-    g350Layout.foot[10] = GB_R3;     // LookBehind
-    g350Layout.foot[12] = GB_UP;     // GroupFwd
-    g350Layout.foot[13] = GB_RIGHT;  // ConvYes
-    g350Layout.foot[14] = GB_DOWN;   // GroupBwd
-    g350Layout.foot[15] = GB_LEFT;   // ConvNo
+    g350Layout.foot[0]  = GB_B;
+    g350Layout.foot[1]  = GB_A;
+    g350Layout.foot[2]  = GB_X;
+    g350Layout.foot[3]  = GB_Y;
+    g350Layout.foot[4]  = GB_L2;
+    g350Layout.foot[5]  = GB_R2;
+    g350Layout.foot[6]  = GB_L1;
+    g350Layout.foot[7]  = GB_R1;
+    g350Layout.foot[8]  = GB_SELECT;
+    g350Layout.foot[9]  = GB_L3;
+    g350Layout.foot[10] = GB_R3;
+    g350Layout.foot[12] = GB_UP;
+    g350Layout.foot[13] = GB_RIGHT;
+    g350Layout.foot[14] = GB_DOWN;
+    g350Layout.foot[15] = GB_LEFT;
 
-    g350Layout.veh[0]  = GB_B;       // Fire
-    g350Layout.veh[1]  = GB_A;       // Accelerate
-    g350Layout.veh[2]  = GB_X;       // Brake/Reverse
-    g350Layout.veh[3]  = GB_Y;       // Enter/Exit
-    g350Layout.veh[4]  = GB_L2;      // LookLeft
-    g350Layout.veh[5]  = GB_R2;      // LookRight
-    g350Layout.veh[6]  = GB_L1;      // FireAlt / Nitro
-    g350Layout.veh[7]  = GB_R1;      // Handbrake
-    g350Layout.veh[8]  = GB_SELECT;  // Camera
-    g350Layout.veh[9]  = GB_L3;      // Horn
-    g350Layout.veh[10] = GB_R3;      // SubMission
-    g350Layout.veh[12] = GB_UP;      // RadioUp
-    g350Layout.veh[14] = GB_DOWN;    // RadioDown
+    g350Layout.veh[0]  = GB_B;
+    g350Layout.veh[1]  = GB_A;
+    g350Layout.veh[2]  = GB_X;
+    g350Layout.veh[3]  = GB_Y;
+    g350Layout.veh[4]  = GB_L2;
+    g350Layout.veh[5]  = GB_R2;
+    g350Layout.veh[6]  = GB_L1;
+    g350Layout.veh[7]  = GB_R1;
+    g350Layout.veh[8]  = GB_SELECT;
+    g350Layout.veh[9]  = GB_L3;
+    g350Layout.veh[10] = GB_R3;
+    g350Layout.veh[12] = GB_UP;
+    g350Layout.veh[14] = GB_DOWN;
 
     FILE *f = fopen("controls.ini", "r");
     if (!f) {
         fprintf(stderr, "controls: no controls.ini, using PS2 Classic defaults\\n");
         return;
     }
-    int section = 0; // 1 = OnFoot, 2 = InVehicle
+    int section = 0;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
         char *p = line;
@@ -269,7 +298,6 @@ bool IsG350BtnDown(SDL_GameController *c, G350Btn b) {
 
 s = s.replace("const int TRIGGER_PRESSED = 32767 * 3 / 10;", controls_code, 1)
 
-# Event handler: debounced Start=ESC, Select+Start & FN+X=Quit, Menu Nav
 ctrl_cases = """        case SDL_CONTROLLERBUTTONDOWN:
         case SDL_CONTROLLERBUTTONUP: {
             bool down = sdl.type == SDL_CONTROLLERBUTTONDOWN;
@@ -313,7 +341,6 @@ ctrl_cases = """        case SDL_CONTROLLERBUTTONDOWN:
         case SDL_KEYDOWN:"""
 s = s.replace("        case SDL_KEYDOWN:", ctrl_cases, 1)
 
-# Clean 1-to-1 PortPadGetState using g350Layout + one-time rumble diagnostic
 pad_state_new = """        LoadG350Controls();
         if (!g350RumbleTested) {
             g350RumbleTested = true;
@@ -349,4 +376,4 @@ void PortPadRumble(int pad, unsigned short low, unsigned short high, unsigned du
 """
 
 open(p, "w").write(s)
-print("All patches applied cleanly (PS2 Classic + controls.ini + 250ms Start debounce + SDL_INIT_HAPTIC)!")
+print("v1.1 patches applied cleanly (Cortex-A35 + ThinLTO + 480x360/512x384 + Low-FX Volumetric Cloud skip + PS2 Classic)!")
