@@ -16,6 +16,7 @@ subprocess.check_call([
 ])
 
 # 0. CMakeLists.txt: optimize specifically for BattleXP G350's in-order Cortex-A35 + ThinLTO
+#    (keep -fno-lto on gtasa_rq_gles2 / gtasa_rq_dispatch so objcopy in prefix-backend.py reads real ELF objects)
 p = "port/linux/CMakeLists.txt"
 s = open(p).read()
 s = s.replace(
@@ -23,6 +24,7 @@ s = s.replace(
     "set(GTASA_ARCH_COMPILE_OPTIONS -ffp-contract=off -mcpu=cortex-a35 -flto=thin)\n  add_link_options(-fuse-ld=lld -flto=thin)",
     1,
 )
+s += "\nif(TARGET gtasa_rq_gles2)\n  target_compile_options(gtasa_rq_gles2 PRIVATE -fno-lto)\nendif()\nif(TARGET gtasa_rq_dispatch)\n  target_compile_options(gtasa_rq_dispatch PRIVATE -fno-lto)\nendif()\n"
 open(p, "w").write(s)
 
 # 1. platform.h: declare PortPadRumble
