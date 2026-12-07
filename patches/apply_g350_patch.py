@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BattleXP G350 (RK3326 / Mali-G31 / dArkOSen) v1.2 patch:
+BattleXP G350 (RK3326 / Mali-G31 / dArkOSen) v1.3 (PGO + Mali-G31 + SilentPatch Batch 1 & 2) patch:
   - Cortex-A35 (-mcpu=cortex-a35) + ThinLTO across game, RW, thirdparty, platform, renderer
     (rq_gles2 / rq_dispatch stay plain ELF for prefix-backend.py objcopy)
   - Optional PGO flags:
@@ -16,38 +16,102 @@ BattleXP G350 (RK3326 / Mali-G31 / dArkOSen) v1.2 patch:
       C. 4 MB RenderQueue command buffer
       D. Lock-free SPSC RenderQueue::ApplyQueued() (__ATOMIC_SEQ_CST) & batched Process()
       E. Disable es2TexPool texture ID recycling (maxUnusedSize = 0) fixing Mali r13p0 +0x618520 SIGSEGV
+  - SilentPatchSA Batch 1 (adapted from SilentPatch, MIT License, Copyright (c) 2024 Adrian Zdanowicz):
+      S1. Zero-initialize CCollisionData flags/shadow fields in CColModel::AllocateData
+      S2. Initialize wheelId/wheelScale/wheelScaleRear in CFileLoader::LoadVehicleObject (Skimmer UB fix)
+      S3. Two-pass CObject::TryToFreeUpTempObjects (vending machine object-pool crash fix)
+      S4. CTimeCycle::Initialise: default fDirLightMult=1.0f, fix int truncation & red countryside rain
+      S5. StencilShadows persistent 72 KB scratchpad (avoid per-frame 3x Malloc/Free churn)
+      S6. Defer moving-list deletion in CPed::DropEntityThatThisPedIsHolding (gang recruitment UAF fix)
+      S7. Check bInVehicle in CWeapon::TargetWeaponRangeMultiplier (AI accuracy bug fix)
+      S8. Use GetPieceTypeB() when fReverseNormal < 0 in CPhysical::SetDamagedPieceRecord (car damage fix)
+      S9. Skip EAX & NVIDIA intro splashes on startup (faster handheld boot)
+      S10. Scale gamepad auto-aim & heat-seeking crosshairs to resolution (480x360 / 512x384 fix)
+      S11. PostEffects scaling: re-init HeatHazeFX on video mode change & scale UnderWaterRipple frequency
+      S12. HUD/Map/Corona scaling: corona flares, CFont::GetTextRect padding, Mission Title/Passed duration, PrintMap wraps
+  - SilentPatchSA Batch 2 (MIT License, Copyright (c) 2024 Adrian Zdanowicz):
+      S13. Gym glitch fix (COMMAND_GET_CURRENT_DATE returns STAT_DAYS_PASSED+1 for gym scripts)
+      S14. COMMAND_CREATE_BIRDS float-as-int coordinate fix ("Ice Cold Killa" skylight birds)
+      S15. SCM mission & savegame bytecode fixes (Basketball, Quadruple Stunt Bonus, Sweet's Girl,
+           Mountain Cloud Boys, Ice Cold Killa, Driving/Bike School Blackboard cones, Air Raid weapon,
+           Supply Lines & Beefy Baron CJ teleport)
+      S16. RC vehicle streaming fix in CRenderer::ConstructRenderList (fixes Supply Lines low-LOD world)
+      S17. Impound garage fixes (remove destroyed vehicles from apCarsToKeep; cars & bikes only)
+      S18. Double vehicle explosion fix in CVehicle::RemoveDriver (preserve STATUS_WRECKED)
+      S19. Garage paint job preservation in CVehicle::GetRemapIndex (check m_newRemapTxdIndex)
+      S20. Nitrous reverse recharge fix in CAutomobile::NitrousControl
+      S21. BMX fire fix in CFire::ProcessFire (burn driver, not CJ)
+      S22. Passenger-side carjacking fix in CTaskComplexEnterCar (invert IsAlive check)
+      S23. End of the Line neutral-zone roadblocks fix (stop spawning CJ clones)
+      S24. CAEAudioUtility::GetCurrentTimeInMilliseconds double precision (dancing minigame timing fix)
+      S25. New Game state resets in CGame::ReInitGameObjectVariables
+      S26. PS2 sun glare, PS2 corona rotation & wet road reflections fix (RefFix) in CCoronas
+      S27. White shooting stars (CClouds) & static/stored shadow alpha test fix (CShadows)
+      S28. Dual rear wheels (RwMatrixUpdate), Hunter glass door fix, blurred heli rotors & plane props
+           (excluding maverick/skimmer), and directional lighting on flying car parts
 """
 import argparse
 import os
 import subprocess
 
-parser = argparse.ArgumentParser(description="Apply BattleXP G350 v1.2 patches")
+parser = argparse.ArgumentParser(description="Apply BattleXP G350 patches (v1.3: PGO + Mali-G31 + SilentPatch Batch 1 & 2)")
 pgo_group = parser.add_mutually_exclusive_group()
 pgo_group.add_argument("--pgo-gen", action="store_true", help="Enable Clang PGO instrumentation (Pass 1)")
 pgo_group.add_argument("--pgo-use", metavar="PROFDATA", help="Enable Clang PGO optimization using merged .profdata (Pass 2)")
+parser.add_argument("--cheat-ui", action="store_true", help="Include opt-in dev Cheat/Test UI (FN+Y or L1+R1+SELECT)")
+parser.add_argument("--root", default=os.path.expanduser("~/gtasa-pc-matching"), help="Path to gtasa-pc-matching checkout")
+parser.add_argument("--no-git-reset", action="store_true", help="Skip initial git checkout reset (for dry-run/staging dirs)")
 args = parser.parse_args()
 
-os.chdir(os.path.expanduser("~/gtasa-pc-matching"))
+os.chdir(args.root)
 
 # Reset modified files cleanly (including hud.cpp to revert any prior 1.1a dev patch)
-subprocess.check_call([
-    "git", "checkout", "--",
-    "port/linux/CMakeLists.txt",
-    "port/linux/platform/platform.h",
-    "port/linux/platform/window_null.cpp",
-    "port/linux/platform/window_sdl2.cpp",
-    "port/linux/platform/osw_linux.cpp",
-    "port/linux/renderer/glue/rwmbr_gl.cpp",
-    "port/linux/renderer/RWMBR/SDK/rq/RenderQueue.h",
-    "port/linux/renderer/RWMBR/SDK/rq/RenderQueue.cpp",
-    "port/linux/renderer/RWMBR/SDK/rq/es2/RQES2Shader.cpp",
-    "port/linux/renderer/RWMBR/SDK/rq/es2/RQES2Texture.cpp",
-    "src/Game/Core/Pad.cpp",
-    "src/Game/Core/FileLoader_overlay.cpp",
-    "src/Game/Core/Init_overlay.cpp",
-    "src/Game/Renderer/clouds.cpp",
-    "src/Game/FrontEnd/hud.cpp",
-])
+if not args.no_git_reset:
+    subprocess.check_call([
+        "git", "checkout", "--",
+        "port/linux/CMakeLists.txt",
+        "port/linux/platform/platform.h",
+        "port/linux/platform/window_null.cpp",
+        "port/linux/platform/window_sdl2.cpp",
+        "port/linux/platform/osw_linux.cpp",
+        "port/linux/renderer/glue/rwmbr_gl.cpp",
+        "port/linux/renderer/RWMBR/SDK/rq/RenderQueue.h",
+        "port/linux/renderer/RWMBR/SDK/rq/RenderQueue.cpp",
+        "port/linux/renderer/RWMBR/SDK/rq/es2/RQES2Shader.cpp",
+        "port/linux/renderer/RWMBR/SDK/rq/es2/RQES2Texture.cpp",
+        "src/Game/Audio/AEAudioUtility.cpp",
+        "src/Game/Collision/ColModel.cpp",
+        "src/Game/Control/garages.cpp",
+        "src/Game/Control/roadblocks.cpp",
+        "src/Game/Control/script6.cpp",
+        "src/Game/Control/script11.cpp",
+        "src/Game/Core/Fire.cpp",
+        "src/Game/Core/Game.cpp",
+        "src/Game/Core/Pad.cpp",
+        "src/Game/Core/Physical.cpp",
+        "src/Game/Core/Renderer.cpp",
+        "src/Game/Core/FileLoader_overlay.cpp",
+        "src/Game/Core/Init_overlay.cpp",
+        "src/Game/FrontEnd/Frontend.cpp",
+        "src/Game/FrontEnd/hud.cpp",
+        "src/Game/ModelInfo/VehicleModelInfo.cpp",
+        "src/Game/Objects/Object.cpp",
+        "src/Game/Peds/Ped.cpp",
+        "src/Game/Renderer/Coronas.cpp",
+        "src/Game/Renderer/PostEffects.cpp",
+        "src/Game/Renderer/Shadows.cpp",
+        "src/Game/Renderer/StencilShadows.cpp",
+        "src/Game/Renderer/clouds.cpp",
+        "src/Game/Renderer/font.cpp",
+        "src/Game/SaveLoad/savegame_overlay.cpp",
+        "src/Game/Task/TaskCar.cpp",
+        "src/Game/Vehicles/Automobile.cpp",
+        "src/Game/Vehicles/Heli.cpp",
+        "src/Game/Vehicles/Planes.cpp",
+        "src/Game/Vehicles/Vehicle.cpp",
+        "src/Game/Weapons/Weapon.cpp",
+        "src/Game/Weapons/WeaponEffects.cpp",
+    ])
 
 # 0. CMakeLists.txt: Cortex-A35 + ThinLTO / PGO (keep rq_gles2 & rq_dispatch plain ELF for objcopy)
 p = "port/linux/CMakeLists.txt"
@@ -857,4 +921,2420 @@ void PortPadRumble(int pad, unsigned short low, unsigned short high, unsigned du
 """
 
 open(p, "w").write(s)
-print(f"v1.2 patches applied cleanly ({mode_label})!")
+
+# ==============================================================================
+# SilentPatchSA Batch 1 (adapted from SilentPatch, MIT License,
+# Copyright (c) 2024 Adrian Zdanowicz / Silent)
+# ==============================================================================
+
+# S1. ColModel.cpp: zero-initialize CCollisionData flags & shadow fields on Malloc/new
+p = "src/Game/Collision/ColModel.cpp"
+s = open(p).read()
+
+col_ctor_old = """      m_pTriCompressedShadVectorArray(NULL),
+      m_pShadTriangleArray(NULL)
+{
+}"""
+col_ctor_new = """      m_pTriCompressedShadVectorArray(NULL),
+      m_pShadTriangleArray(NULL)
+{
+#ifdef PLATFORM_LINUX
+    m_flags = 0;
+#endif
+}"""
+assert col_ctor_old in s, "CCollisionData ctor not found!"
+s = s.replace(col_ctor_old, col_ctor_new, 1)
+
+col_alloc1_old = """    m_pColData->m_pTrianglePlaneArray = NULL;
+    m_pColData->m_useDisksNotLines = bUseDisksNotLines;
+}"""
+col_alloc1_new = """    m_pColData->m_pTrianglePlaneArray = NULL;
+#ifdef PLATFORM_LINUX
+    m_pColData->m_flags = 0;
+    m_pColData->m_useDisksNotLines = bUseDisksNotLines;
+    m_pColData->m_nNoOfShadTriangles = 0;
+    m_pColData->m_nNoOfShadTriangleVerts = 0;
+    m_pColData->m_pTriCompressedShadVectorArray = NULL;
+    m_pColData->m_pShadTriangleArray = NULL;
+#else
+    m_pColData->m_useDisksNotLines = bUseDisksNotLines;
+#endif
+}"""
+assert col_alloc1_old in s, "CColModel::AllocateData(numSpheres...) end not found!"
+s = s.replace(col_alloc1_old, col_alloc1_new, 1)
+
+col_alloc2_old = """void CColModel::AllocateData(int32 size)
+{
+    m_useSingleAlloc = true;
+
+    m_pColData = (CCollisionData *)CMemoryMgr::Malloc(size, 0);
+}"""
+col_alloc2_new = """void CColModel::AllocateData(int32 size)
+{
+    m_useSingleAlloc = true;
+
+    m_pColData = (CCollisionData *)CMemoryMgr::Malloc(size, 0);
+#ifdef PLATFORM_LINUX
+    if (m_pColData && size >= (int32)sizeof(CCollisionData))
+    {
+        m_pColData->m_flags = 0;
+        m_pColData->m_nNoOfShadTriangles = 0;
+        m_pColData->m_nNoOfShadTriangleVerts = 0;
+        m_pColData->m_pTriCompressedShadVectorArray = NULL;
+        m_pColData->m_pShadTriangleArray = NULL;
+    }
+#endif
+}"""
+assert col_alloc2_old in s, "CColModel::AllocateData(size) not found!"
+s = s.replace(col_alloc2_old, col_alloc2_new, 1)
+open(p, "w").write(s)
+
+# S2. FileLoader_overlay.cpp: initialize wheelId/wheelScale/wheelScaleRear in LoadVehicleObject (Skimmer UB fix)
+p = "src/Game/Core/FileLoader_overlay.cpp"
+s = open(p).read()
+skimmer_old = """    int32 wheelId;
+    float wheelScale, wheelScaleRear;"""
+skimmer_new = """#ifdef PLATFORM_LINUX
+    int32 wheelId = 0;
+    float wheelScale = 1.0f, wheelScaleRear = 1.0f;
+#else
+    int32 wheelId;
+    float wheelScale, wheelScaleRear;
+#endif"""
+assert skimmer_old in s, "LoadVehicleObject wheelId/wheelScale locals not found!"
+s = s.replace(skimmer_old, skimmer_new, 1)
+open(p, "w").write(s)
+
+# S3. Object.cpp: two-pass TryToFreeUpTempObjects (vending machine object-pool crash fix)
+p = "src/Game/Objects/Object.cpp"
+s = open(p).read()
+temp_obj_old = """void CObject::TryToFreeUpTempObjects(int32 num)
+{
+    CObject *pObj;
+    CObjectPool &pObjPool = CPools::GetObjectPool();
+    int32 i = pObjPool.GetSize();
+
+    while (i)
+    {
+        i--;
+        if (num <= 0)
+            return;
+
+        pObj = pObjPool.GetSlot(i);
+        if (pObj)
+        {
+            if (pObj->ObjectCreatedBy == TEMP_OBJECT && !pObj->IsVisible())
+            {
+                CWorld::Remove(pObj);
+                delete pObj;
+                num--;
+            }
+        }
+    }
+}"""
+temp_obj_new = """void CObject::TryToFreeUpTempObjects(int32 num)
+{
+    CObject *pObj;
+    CObjectPool &pObjPool = CPools::GetObjectPool();
+    int32 i = pObjPool.GetSize();
+
+    while (i)
+    {
+        i--;
+        if (num <= 0)
+            return;
+
+        pObj = pObjPool.GetSlot(i);
+        if (pObj)
+        {
+            if (pObj->ObjectCreatedBy == TEMP_OBJECT && !pObj->IsVisible())
+            {
+                CWorld::Remove(pObj);
+                delete pObj;
+                num--;
+            }
+        }
+    }
+#ifdef PLATFORM_LINUX
+    i = pObjPool.GetSize();
+    while (i)
+    {
+        i--;
+        if (num <= 0)
+            return;
+
+        pObj = pObjPool.GetSlot(i);
+        if (pObj && pObj->ObjectCreatedBy == TEMP_OBJECT)
+        {
+            CWorld::Remove(pObj);
+            delete pObj;
+            num--;
+        }
+    }
+#endif
+}"""
+assert temp_obj_old in s, "CObject::TryToFreeUpTempObjects not found!"
+s = s.replace(temp_obj_old, temp_obj_new, 1)
+open(p, "w").write(s)
+
+# S4. Init_overlay.cpp: TimeCycle default fDirLightMult=1.0f, float scale & broken RAINY_COUNTRYSIDE fix
+p = "src/Game/Core/Init_overlay.cpp"
+s = open(p).read()
+tc_var_old = "    float fDirLightMult;"
+tc_var_new = """#ifdef PLATFORM_LINUX
+    float fDirLightMult = 1.0f;
+    int32 lastAmbR = 0, lastAmbG = 0, lastAmbB = 0;
+#else
+    float fDirLightMult;
+#endif"""
+assert tc_var_old in s, "CTimeCycle::Initialise fDirLightMult not found!"
+s = s.replace(tc_var_old, tc_var_new, 1)
+
+tc_sscanf_old = """            sscanf(pLine,
+                   "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %f %f %f %d %d %d %f %f %f %d %d %d "
+                   "%d %d %d %f %f %f %f  %f %f %f %f  %f %f %f %f %f %d %d %f",
+                   &nAmbR, &nAmbG, &nAmbB, &nAmbR_Obj, &nAmbG_Obj, &nAmbB_Obj, &nDirR, &nDirG, &nDirB, &nSkyTopR,
+                   &nSkyTopG, &nSkyTopB, &nSkyBotR, &nSkyBotG, &nSkyBotB, &nSunCoreR, &nSunCoreG, &nSunCoreB,
+                   &nSunCoronaR, &nSunCoronaG, &nSunCoronaB, &fSunSize, &fSpriteSize, &fSpriteBrightness,
+                   &nShadowStrength, &nLightShadowStrength, &nPoleShadowStrength, &fFarClip, &fFogStart,
+                   &fLightsOnGroundBrightness, &nCloudR, &nCloudG, &nCloudB, &nFluffBotR, &nFluffBotG, &nFluffBotB,
+                   &fWaterRed, &fWaterGreen, &fWaterBlue, &fWaterAlpha, &fPostFx1Alpha, &fPostFx1Red, &fPostFx1Green,
+                   &fPostFx1Blue, &fPostFx2Alpha, &fPostFx2Red, &fPostFx2Green, &fPostFx2Blue, &fCloudAlpha,
+                   &nHighLightMinIntensity, &nWaterFogAlpha, &fDirLightMult);"""
+tc_sscanf_new = """#ifdef PLATFORM_LINUX
+            fDirLightMult = 1.0f;
+            int32 nParsed =
+#endif
+            sscanf(pLine,
+                   "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %f %f %f %d %d %d %f %f %f %d %d %d "
+                   "%d %d %d %f %f %f %f  %f %f %f %f  %f %f %f %f %f %d %d %f",
+                   &nAmbR, &nAmbG, &nAmbB, &nAmbR_Obj, &nAmbG_Obj, &nAmbB_Obj, &nDirR, &nDirG, &nDirB, &nSkyTopR,
+                   &nSkyTopG, &nSkyTopB, &nSkyBotR, &nSkyBotG, &nSkyBotB, &nSunCoreR, &nSunCoreG, &nSunCoreB,
+                   &nSunCoronaR, &nSunCoronaG, &nSunCoronaB, &fSunSize, &fSpriteSize, &fSpriteBrightness,
+                   &nShadowStrength, &nLightShadowStrength, &nPoleShadowStrength, &fFarClip, &fFogStart,
+                   &fLightsOnGroundBrightness, &nCloudR, &nCloudG, &nCloudB, &nFluffBotR, &nFluffBotG, &nFluffBotB,
+                   &fWaterRed, &fWaterGreen, &fWaterBlue, &fWaterAlpha, &fPostFx1Alpha, &fPostFx1Red, &fPostFx1Green,
+                   &fPostFx1Blue, &fPostFx2Alpha, &fPostFx2Red, &fPostFx2Green, &fPostFx2Blue, &fCloudAlpha,
+                   &nHighLightMinIntensity, &nWaterFogAlpha, &fDirLightMult);
+#ifdef PLATFORM_LINUX
+            if (nParsed <= 49)
+            {
+                fDirLightMult = 1.0f;
+                sscanf(pLine,
+                       "%*d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %f %f %f %d %d %d %f %f %f %d %d %d "
+                       "%d %d %d %f %f %f %f %f %f %f %f %f %f %f %f %f %d %d %f",
+                       &nAmbR_Obj, &nAmbG_Obj, &nAmbB_Obj, &nDirR, &nDirG, &nDirB, &nSkyTopR, &nSkyTopG, &nSkyTopB,
+                       &nSkyBotR, &nSkyBotG, &nSkyBotB, &nSunCoreR, &nSunCoreG, &nSunCoreB, &nSunCoronaR,
+                       &nSunCoronaG, &nSunCoronaB, &fSunSize, &fSpriteSize, &fSpriteBrightness, &nShadowStrength,
+                       &nLightShadowStrength, &nPoleShadowStrength, &fFarClip, &fFogStart, &fLightsOnGroundBrightness,
+                       &nCloudR, &nCloudG, &nCloudB, &nFluffBotR, &nFluffBotG, &nFluffBotB, &fWaterRed, &fWaterGreen,
+                       &fWaterBlue, &fWaterAlpha, &fPostFx1Alpha, &fPostFx1Red, &fPostFx1Green, &fPostFx1Blue,
+                       &fPostFx2Alpha, &fPostFx2Red, &fPostFx2Green, &fPostFx2Blue, &fCloudAlpha,
+                       &nHighLightMinIntensity, &nWaterFogAlpha, &fDirLightMult);
+                nAmbR = lastAmbR;
+                nAmbG = lastAmbG;
+                nAmbB = lastAmbB;
+            }
+            else
+            {
+                lastAmbR = nAmbR;
+                lastAmbG = nAmbG;
+                lastAmbB = nAmbB;
+            }
+#endif"""
+assert tc_sscanf_old in s, "CTimeCycle::Initialise sscanf not found!"
+s = s.replace(tc_sscanf_old, tc_sscanf_new, 1)
+
+tc_mult_old = """            m_nDirectionalMult[Weathers][i] = fDirLightMult;
+            m_nDirectionalMult[Weathers][i] *= 100.0f;"""
+tc_mult_new = """#ifdef PLATFORM_LINUX
+            {
+                float dirMultScaled = fDirLightMult * 100.0f;
+                if (dirMultScaled < 0.0f) dirMultScaled = 0.0f;
+                else if (dirMultScaled > 255.0f) dirMultScaled = 255.0f;
+                m_nDirectionalMult[Weathers][i] = (UInt8)dirMultScaled;
+            }
+#else
+            m_nDirectionalMult[Weathers][i] = fDirLightMult;
+            m_nDirectionalMult[Weathers][i] *= 100.0f;
+#endif"""
+assert tc_mult_old in s, "CTimeCycle::Initialise m_nDirectionalMult not found!"
+s = s.replace(tc_mult_old, tc_mult_new, 1)
+open(p, "w").write(s)
+
+# S5. StencilShadows.cpp: lazy one-time 72 KB scratchpad allocation instead of 3x Malloc/Free per frame
+p = "src/Game/Renderer/StencilShadows.cpp"
+s = open(p).read()
+ss_alloc_old = """    pStencilShadowEdges = (CStencilShadowEdge *)CMemoryMgr::Malloc(0x6000, 0);
+    pointIn = (CVector *)CMemoryMgr::Malloc(0x6000, 0);
+    pointOut = (CVector *)CMemoryMgr::Malloc(0x6000, 0);"""
+ss_alloc_new = """#ifdef PLATFORM_LINUX
+    static char *s_pStencilShadowPad = NULL;
+    if (!s_pStencilShadowPad)
+        s_pStencilShadowPad = (char *)CMemoryMgr::Malloc(3 * 0x6000, 0);
+    pStencilShadowEdges = (CStencilShadowEdge *)s_pStencilShadowPad;
+    pointIn = (CVector *)(s_pStencilShadowPad + 0x6000);
+    pointOut = (CVector *)(s_pStencilShadowPad + 2 * 0x6000);
+#else
+    pStencilShadowEdges = (CStencilShadowEdge *)CMemoryMgr::Malloc(0x6000, 0);
+    pointIn = (CVector *)CMemoryMgr::Malloc(0x6000, 0);
+    pointOut = (CVector *)CMemoryMgr::Malloc(0x6000, 0);
+#endif"""
+assert ss_alloc_old in s, "StencilShadows Malloc block not found!"
+s = s.replace(ss_alloc_old, ss_alloc_new, 1)
+
+ss_free_old = """    CMemoryMgr::Free(pStencilShadowEdges);
+    pStencilShadowEdges = NULL;
+    CMemoryMgr::Free(pointIn);
+    pointIn = NULL;
+    CMemoryMgr::Free(pointOut);
+    pointOut = NULL;"""
+ss_free_new = """#ifndef PLATFORM_LINUX
+    CMemoryMgr::Free(pStencilShadowEdges);
+    CMemoryMgr::Free(pointIn);
+    CMemoryMgr::Free(pointOut);
+#endif
+    pStencilShadowEdges = NULL;
+    pointIn = NULL;
+    pointOut = NULL;"""
+assert ss_free_old in s, "StencilShadows Free block not found!"
+s = s.replace(ss_free_old, ss_free_new, 1)
+open(p, "w").write(s)
+
+# S6. Ped.cpp: defer deletion of moving-list entities in DropEntityThatThisPedIsHolding (gang recruitment UAF fix)
+p = "src/Game/Peds/Ped.cpp"
+s = open(p).read()
+drop_old = """            if (!(pEntityBeingHeld->GetIsTypeObject() &&
+                  ((CObject *)pEntityBeingHeld)->ObjectCreatedBy == MISSION_OBJECT))
+            {
+                pEntityBeingHeld->DeleteRwObject();
+                CWorld::Remove(pEntityBeingHeld);
+                delete pEntityBeingHeld;
+            }"""
+drop_new = """            if (!(pEntityBeingHeld->GetIsTypeObject() &&
+                  ((CObject *)pEntityBeingHeld)->ObjectCreatedBy == MISSION_OBJECT))
+            {
+#ifdef PLATFORM_LINUX
+                if ((pEntityBeingHeld->GetIsTypeObject() || pEntityBeingHeld->GetIsTypePed() ||
+                     pEntityBeingHeld->GetIsTypeVehicle()) &&
+                    ((CPhysical *)pEntityBeingHeld)->m_pMovingListNode)
+                {
+                    pEntityBeingHeld->m_nFlags.bRemoveFromWorld = true;
+                }
+                else
+#endif
+                {
+                    pEntityBeingHeld->DeleteRwObject();
+                    CWorld::Remove(pEntityBeingHeld);
+                    delete pEntityBeingHeld;
+                }
+            }"""
+assert drop_old in s, "CPed::DropEntityThatThisPedIsHolding delete block not found!"
+s = s.replace(drop_old, drop_new, 1)
+open(p, "w").write(s)
+
+# S7. Weapon.cpp: check bInVehicle in TargetWeaponRangeMultiplier (AI accuracy bug fix)
+p = "src/Game/Weapons/Weapon.cpp"
+s = open(p).read()
+ai_acc_old = """            CPed *pPed = (CPed *)pTarget;
+            if (pPed->m_pMyVehicle)"""
+ai_acc_new = """            CPed *pPed = (CPed *)pTarget;
+#ifdef PLATFORM_LINUX
+            if (pPed->m_nPedFlags.bInVehicle && pPed->m_pMyVehicle)
+#else
+            if (pPed->m_pMyVehicle)
+#endif"""
+assert ai_acc_old in s, "CWeapon::TargetWeaponRangeMultiplier m_pMyVehicle check not found!"
+s = s.replace(ai_acc_old, ai_acc_new, 1)
+open(p, "w").write(s)
+
+# S8. Physical.cpp: use GetPieceTypeB() when fReverseNormal < 0 in SetDamagedPieceRecord (car collision damage fix)
+p = "src/Game/Core/Physical.cpp"
+s = open(p).read()
+car_dmg_old = """    if (fImpulseMagnitude > m_fDamageImpulseMagnitude)
+    {
+        m_nDamagedPieceType = colPoint.GetPieceTypeA();"""
+car_dmg_new = """    if (fImpulseMagnitude > m_fDamageImpulseMagnitude)
+    {
+#ifdef PLATFORM_LINUX
+        m_nDamagedPieceType = (fReverseNormal >= 0.0f) ? colPoint.GetPieceTypeA() : colPoint.GetPieceTypeB();
+#else
+        m_nDamagedPieceType = colPoint.GetPieceTypeA();
+#endif"""
+assert car_dmg_old in s, "CPhysical::SetDamagedPieceRecord not found!"
+s = s.replace(car_dmg_old, car_dmg_new, 1)
+open(p, "w").write(s)
+
+# S9 & S11a. osw_linux.cpp: skip EAX/NVIDIA intro splashes + update RsGlobal before SetupBackBufferVertex
+p = "port/linux/platform/osw_linux.cpp"
+s = open(p).read()
+splash_old = """            case GS_START_UP:
+                CLoadingScreen::LoadSplashes(true, false);
+                CLoadingScreen::Init(true, true);
+                CLoadingScreen::DoPCTitleFadeIn();
+                CLoadingScreen::DoPCTitleFadeOut();
+                CLoadingScreen::Shutdown(false);
+                CLoadingScreen::LoadSplashes(true, true);
+                CLoadingScreen::Init(true, true);
+                CLoadingScreen::DoPCTitleFadeIn();
+                CLoadingScreen::DoPCTitleFadeOut();
+                CLoadingScreen::Shutdown(false);
+                gGameState = GS_INIT_LOGO_MPEG;
+                break;"""
+splash_new = """            case GS_START_UP:
+                // Skip NVIDIA & EAX intro splashes for faster handheld boot (SilentPatch SkipIntroSplashes)
+                gGameState = GS_INIT_LOGO_MPEG;
+                break;"""
+assert splash_old in s, "osw_linux.cpp GS_START_UP splash block not found!"
+s = s.replace(splash_old, splash_new, 1)
+
+vidmode_old = """    CPostEffects::SetupBackBufferVertex();
+    RsGlobal.screenWidth = RwRasterGetWidth(RwCameraGetRaster(Scene.camera));
+    RsGlobal.screenHeight = RwRasterGetHeight(RwCameraGetRaster(Scene.camera));"""
+vidmode_new = """    RsGlobal.screenWidth = RwRasterGetWidth(RwCameraGetRaster(Scene.camera));
+    RsGlobal.screenHeight = RwRasterGetHeight(RwCameraGetRaster(Scene.camera));
+    CPostEffects::SetupBackBufferVertex();"""
+assert vidmode_old in s, "osw_linux.cpp CSettings__SetCurrentVideoMode SetupBackBufferVertex block not found!"
+s = s.replace(vidmode_old, vidmode_new, 1)
+open(p, "w").write(s)
+
+# S10. WeaponEffects.cpp: scale gamepad auto-aim, heat-seeking missile & co-op crosshairs to resolution
+p = "src/Game/Weapons/WeaponEffects.cpp"
+s = open(p).read()
+
+we_hs1_old = """                    for (i = 0; i < 2; i++)
+                    {
+                        CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                            ScreenCoords.x, ScreenCoords.y, ScreenCoords.z,
+                            SizeMult * CMaths::Min(28.0f, ScaleX) * faBorderMult[i],
+                            SizeMult * CMaths::Min(20.0f, ScaleY) * faBorderMult[i], 0, 0, 0, 255, 0.01f, 0.0f, 255);
+                    }
+                    CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                        ScreenCoords.x, ScreenCoords.y, ScreenCoords.z, SizeMult * CMaths::Min(28.0f, ScaleX),
+                        SizeMult * CMaths::Min(20.0f, ScaleY), gCrossHair[C].m_red, gCrossHair[C].m_green,
+                        gCrossHair[C].m_blue, 255, 0.01f, 0.0f, gCrossHair[C].m_alpha);"""
+we_hs1_new = """                    const float fChScaleX = (float)RsGlobal.screenWidth / 640.0f;
+                    const float fChScaleY = (float)RsGlobal.screenHeight / 448.0f;
+                    for (i = 0; i < 2; i++)
+                    {
+                        CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                            ScreenCoords.x, ScreenCoords.y, ScreenCoords.z,
+                            SizeMult * CMaths::Min(28.0f, ScaleX) * faBorderMult[i] * fChScaleX,
+                            SizeMult * CMaths::Min(20.0f, ScaleY) * faBorderMult[i] * fChScaleY, 0, 0, 0, 255, 0.01f, 0.0f, 255);
+                    }
+                    CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                        ScreenCoords.x, ScreenCoords.y, ScreenCoords.z, SizeMult * CMaths::Min(28.0f, ScaleX) * fChScaleX,
+                        SizeMult * CMaths::Min(20.0f, ScaleY) * fChScaleY, gCrossHair[C].m_red, gCrossHair[C].m_green,
+                        gCrossHair[C].m_blue, 255, 0.01f, 0.0f, gCrossHair[C].m_alpha);"""
+assert we_hs1_old in s, "WeaponEffects heat-seeking outer crosshair not found!"
+s = s.replace(we_hs1_old, we_hs1_new, 1)
+
+we_hs2_old = """                    for (i = 0; i < 2; i++)
+                    {
+                        CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                            ScreenCoords.x - newx, ScreenCoords.y - newy, ScreenCoords.z,
+                            SizeMult * CMaths::Min(28.0f, ScaleX) * faBorderMult[i],
+                            SizeMult * CMaths::Min(20.0f, ScaleY) * faBorderMult[i], 0, 0, 0, 255, 0.01f, rotate, 255);
+                    }
+                    CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                        ScreenCoords.x - newx, ScreenCoords.y - newy, ScreenCoords.z,
+                        SizeMult * CMaths::Min(28.0f, ScaleX), SizeMult * CMaths::Min(20.0f, ScaleY),
+                        gCrossHair[C].m_red, gCrossHair[C].m_green, gCrossHair[C].m_blue, gCrossHair[C].m_alpha, 0.01f,
+                        rotate, 255);"""
+we_hs2_new = """                    for (i = 0; i < 2; i++)
+                    {
+                        CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                            ScreenCoords.x - newx, ScreenCoords.y - newy, ScreenCoords.z,
+                            SizeMult * CMaths::Min(28.0f, ScaleX) * faBorderMult[i] * fChScaleX,
+                            SizeMult * CMaths::Min(20.0f, ScaleY) * faBorderMult[i] * fChScaleY, 0, 0, 0, 255, 0.01f, rotate, 255);
+                    }
+                    CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                        ScreenCoords.x - newx, ScreenCoords.y - newy, ScreenCoords.z,
+                        SizeMult * CMaths::Min(28.0f, ScaleX) * fChScaleX, SizeMult * CMaths::Min(20.0f, ScaleY) * fChScaleY,
+                        gCrossHair[C].m_red, gCrossHair[C].m_green, gCrossHair[C].m_blue, gCrossHair[C].m_alpha, 0.01f,
+                        rotate, 255);"""
+assert we_hs2_old in s, "WeaponEffects heat-seeking inner crosshair not found!"
+s = s.replace(we_hs2_old, we_hs2_new, 1)
+
+we_tri_off_old = "                        static float TEST_EXTRA_TRI_SIZE = 15.0f;"
+we_tri_off_new = "                        const float TEST_EXTRA_TRI_SIZE = 15.0f * ((float)RsGlobal.screenHeight / 448.0f);"
+assert we_tri_off_old in s, "WeaponEffects TEST_EXTRA_TRI_SIZE not found!"
+s = s.replace(we_tri_off_old, we_tri_off_new, 1)
+
+we_pad_old = """                    float fInnerRadius = gCrossHair[C].m_fScale * 5.0f;
+                    float fOuterRadius = gCrossHair[C].m_fScale * 25.0f;
+                    if (ScreenCoords.z < 2.5f)
+                        ScreenCoords.z = 2.5f;
+                    float fTargetSizeMult = CWorld::Players[C].pPed->GetWeaponRadiusOnScreen();
+                    if (fTargetSizeMult > 0.0f)
+                    {
+                        static float TARGET_AIM_RADIUS_MULT = 30.0f;
+                        fInnerRadius = fTargetSizeMult * TARGET_AIM_RADIUS_MULT;
+                        fOuterRadius = fInnerRadius + gCrossHair[C].m_fScale * 20.0f;
+                    }"""
+we_pad_new = """                    const float fCrosshairScaleY = (float)RsGlobal.screenHeight / 448.0f;
+                    float fInnerRadius = gCrossHair[C].m_fScale * (5.0f * fCrosshairScaleY);
+                    float fOuterRadius = gCrossHair[C].m_fScale * (25.0f * fCrosshairScaleY);
+                    if (ScreenCoords.z < 2.5f)
+                        ScreenCoords.z = 2.5f;
+                    float fTargetSizeMult = CWorld::Players[C].pPed->GetWeaponRadiusOnScreen();
+                    if (fTargetSizeMult > 0.0f)
+                    {
+                        static float TARGET_AIM_RADIUS_MULT = 30.0f;
+                        fInnerRadius = fTargetSizeMult * (TARGET_AIM_RADIUS_MULT * fCrosshairScaleY);
+                        fOuterRadius = fInnerRadius + gCrossHair[C].m_fScale * (20.0f * fCrosshairScaleY);
+                    }"""
+assert we_pad_old in s, "WeaponEffects gamepad auto-aim triangle block not found!"
+s = s.replace(we_pad_old, we_pad_new, 1)
+
+we_coop1_old = """        CSprite::RenderOneXLUSprite_Rotate_Aspect(
+            (TheCamera.Cams[TheCamera.ActiveCam].X_Targetting + 1.0f) * RsGlobal.screenWidth * 0.5f,
+            (TheCamera.Cams[TheCamera.ActiveCam].Y_Targetting + 1.0f) * RsGlobal.screenHeight * 0.5f, 100.0f, 10.0f,
+            10.0f, 255, 128, 0, 128, 0.01f, (CTimer::GetTimeInMilliseconds() % 1024) * (TWOPI / 1024.0f), 255);"""
+we_coop1_new = """        CSprite::RenderOneXLUSprite_Rotate_Aspect(
+            (TheCamera.Cams[TheCamera.ActiveCam].X_Targetting + 1.0f) * RsGlobal.screenWidth * 0.5f,
+            (TheCamera.Cams[TheCamera.ActiveCam].Y_Targetting + 1.0f) * RsGlobal.screenHeight * 0.5f, 100.0f,
+            10.0f * ((float)RsGlobal.screenWidth / 640.0f), 10.0f * ((float)RsGlobal.screenHeight / 448.0f),
+            255, 128, 0, 128, 0.01f, (CTimer::GetTimeInMilliseconds() % 1024) * (TWOPI / 1024.0f), 255);"""
+assert we_coop1_old in s, "WeaponEffects co-op passenger crosshair not found!"
+s = s.replace(we_coop1_old, we_coop1_new, 1)
+
+we_coop2_old = """                CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                    ScreenCoords.x, ScreenCoords.y, ScreenCoords.z, SizeMult * ScaleX, SizeMult * ScaleY, Alpha, 0, 0,
+                    Alpha, 0.01f, (CTimer::GetTimeInMilliseconds() % 1024) * (TWOPI / 1024.0f), 255);"""
+we_coop2_new = """                CSprite::RenderOneXLUSprite_Rotate_Aspect(
+                    ScreenCoords.x, ScreenCoords.y, ScreenCoords.z,
+                    SizeMult * ScaleX * ((float)RsGlobal.screenWidth / 640.0f),
+                    SizeMult * ScaleY * ((float)RsGlobal.screenHeight / 448.0f), Alpha, 0, 0,
+                    Alpha, 0.01f, (CTimer::GetTimeInMilliseconds() % 1024) * (TWOPI / 1024.0f), 255);"""
+assert we_coop2_old in s, "WeaponEffects co-op lock-on box not found!"
+s = s.replace(we_coop2_old, we_coop2_new, 1)
+open(p, "w").write(s)
+
+# S11b. PostEffects.cpp: force HeatHazeFX reinit on SetupBackBufferVertex + scale UnderWaterRipple frequency
+p = "src/Game/Renderer/PostEffects.cpp"
+s = open(p).read()
+pe_bb_old = """void CPostEffects::SetupBackBufferVertex()
+{
+    RwRect rect;"""
+pe_bb_new = """void CPostEffects::SetupBackBufferVertex()
+{
+#ifdef PLATFORM_LINUX
+    m_HeatHazeFXTypeLast = -1;
+#endif
+    RwRect rect;"""
+assert pe_bb_old in s, "CPostEffects::SetupBackBufferVertex not found!"
+s = s.replace(pe_bb_old, pe_bb_new, 1)
+
+pe_water_old = """        UnderWaterRipple(col, m_xoffset * fXoffsetFactor * HUD_MULT_X,
+                         m_yoffset * HUD_MULT_Y, m_waterStrength, m_waterSpeed,
+                         m_waterFreq);"""
+pe_water_new = """#ifdef PLATFORM_LINUX
+        UnderWaterRipple(col, m_xoffset * fXoffsetFactor * HUD_MULT_X,
+                         m_yoffset * HUD_MULT_Y, m_waterStrength, m_waterSpeed,
+                         m_waterFreq / ((float)RsGlobal.screenHeight / 480.0f));
+#else
+        UnderWaterRipple(col, m_xoffset * fXoffsetFactor * HUD_MULT_X,
+                         m_yoffset * HUD_MULT_Y, m_waterStrength, m_waterSpeed,
+                         m_waterFreq);
+#endif"""
+assert pe_water_old in s, "CPostEffects::UnderWaterRipple call not found!"
+s = s.replace(pe_water_old, pe_water_new, 1)
+open(p, "w").write(s)
+
+# S12a. Coronas.cpp: scale sun & headlight corona flares to resolution
+p = "src/Game/Renderer/Coronas.cpp"
+s = open(p).read()
+cor_flare1_old = """                                    CSprite::RenderBufferedOneXLUSprite2D(
+                                        pFlareDef->Position * (ShinyDudeScreen.x - HalfScreenWidth) + HalfScreenWidth,
+                                        pFlareDef->Position * (ShinyDudeScreen.y - HalfScreenHeight) + HalfScreenHeight,
+                                        pFlareDef->Size * 4.0f, pFlareDef->Size * 4.0f, TempCol, 255, 255);"""
+cor_flare1_new = """                                    CSprite::RenderBufferedOneXLUSprite2D(
+                                        pFlareDef->Position * (ShinyDudeScreen.x - HalfScreenWidth) + HalfScreenWidth,
+                                        pFlareDef->Position * (ShinyDudeScreen.y - HalfScreenHeight) + HalfScreenHeight,
+                                        pFlareDef->Size * 4.0f * ((float)ScreenWidth / 640.0f),
+                                        pFlareDef->Size * 4.0f * ((float)ScreenHeight / 448.0f), TempCol, 255, 255);"""
+assert cor_flare1_old in s, "Coronas sun flare RenderBufferedOneXLUSprite2D not found!"
+s = s.replace(cor_flare1_old, cor_flare1_new, 1)
+
+cor_flare2_old = """                                    CSprite::RenderBufferedOneXLUSprite2D(
+                                        (pFlareDef->Position + 0.05f) * (ShinyDudeScreen.x - HalfScreenWidth) +
+                                            HalfScreenWidth,
+                                        (pFlareDef->Position + 0.05f) * (ShinyDudeScreen.y - HalfScreenHeight) +
+                                            HalfScreenHeight,
+                                        pFlareDef->Size, pFlareDef->Size, TempCol,
+                                        (pFlareDef->IntensityMult * Intensity16) >> 8, 255);"""
+cor_flare2_new = """                                    CSprite::RenderBufferedOneXLUSprite2D(
+                                        (pFlareDef->Position + 0.05f) * (ShinyDudeScreen.x - HalfScreenWidth) +
+                                            HalfScreenWidth,
+                                        (pFlareDef->Position + 0.05f) * (ShinyDudeScreen.y - HalfScreenHeight) +
+                                            HalfScreenHeight,
+                                        pFlareDef->Size * ((float)ScreenWidth / 640.0f),
+                                        pFlareDef->Size * ((float)ScreenHeight / 448.0f), TempCol,
+                                        (pFlareDef->IntensityMult * Intensity16) >> 8, 255);"""
+assert cor_flare2_old in s, "Coronas headlight red flare not found!"
+s = s.replace(cor_flare2_old, cor_flare2_new, 1)
+
+cor_flare3_old = """                                    CSprite::RenderBufferedOneXLUSprite2D(
+                                        (pFlareDef->Position - 0.05f) * (ShinyDudeScreen.x - HalfScreenWidth) +
+                                            HalfScreenWidth,
+                                        (pFlareDef->Position - 0.05f) * (ShinyDudeScreen.y - HalfScreenHeight) +
+                                            HalfScreenHeight,
+                                        pFlareDef->Size, pFlareDef->Size, TempCol,
+                                        (pFlareDef->IntensityMult * Intensity16) >> 8, 255);"""
+cor_flare3_new = """                                    CSprite::RenderBufferedOneXLUSprite2D(
+                                        (pFlareDef->Position - 0.05f) * (ShinyDudeScreen.x - HalfScreenWidth) +
+                                            HalfScreenWidth,
+                                        (pFlareDef->Position - 0.05f) * (ShinyDudeScreen.y - HalfScreenHeight) +
+                                            HalfScreenHeight,
+                                        pFlareDef->Size * ((float)ScreenWidth / 640.0f),
+                                        pFlareDef->Size * ((float)ScreenHeight / 448.0f), TempCol,
+                                        (pFlareDef->IntensityMult * Intensity16) >> 8, 255);"""
+assert cor_flare3_old in s, "Coronas headlight blue flare not found!"
+s = s.replace(cor_flare3_old, cor_flare3_new, 1)
+open(p, "w").write(s)
+
+# S12b. font.cpp: scale CFont::GetTextRect inner padding to resolution
+p = "src/Game/Renderer/font.cpp"
+s = open(p).read()
+font_rect_old = """    if (Details.Centre)
+    {
+        pRect->left = x - (Details.Centrex * 0.5f + FONT_TEXT_RECT_MARGIN);
+        pRect->right = x + (Details.Centrex * 0.5f + FONT_TEXT_RECT_MARGIN);
+    }
+    else if (Details.RightJustify)
+    {
+        pRect->left = Details.RightJustifyWrap - FONT_TEXT_RECT_MARGIN;
+        pRect->right = x + FONT_TEXT_RECT_MARGIN;
+    }
+    else
+    {
+        pRect->left = x - FONT_TEXT_RECT_MARGIN;
+        pRect->right = Details.WrapEnd + FONT_TEXT_RECT_MARGIN;
+    }
+
+    pRect->top = y - FONT_TEXT_RECT_MARGIN;
+    // the line's height written out, where Android's calls GetHeight: the original has no copy of font.h's inline (#3901)
+    pRect->bottom =
+        y + (HALF_GLYPH_HEIGHT(Details.ScaleY, FONT_GLYPH_SIZE) + Details.ScaleY * FONT_LINE_SPACING) * NumberLines +
+        FONT_TEXT_RECT_MARGIN;"""
+font_rect_new = """#ifdef PLATFORM_LINUX
+    const float marginX = FONT_TEXT_RECT_MARGIN * HUD_MULT_X;
+    const float marginY = FONT_TEXT_RECT_MARGIN * HUD_MULT_Y;
+#else
+    const float marginX = FONT_TEXT_RECT_MARGIN;
+    const float marginY = FONT_TEXT_RECT_MARGIN;
+#endif
+    if (Details.Centre)
+    {
+        pRect->left = x - (Details.Centrex * 0.5f + marginX);
+        pRect->right = x + (Details.Centrex * 0.5f + marginX);
+    }
+    else if (Details.RightJustify)
+    {
+        pRect->left = Details.RightJustifyWrap - marginX;
+        pRect->right = x + marginX;
+    }
+    else
+    {
+        pRect->left = x - marginX;
+        pRect->right = Details.WrapEnd + marginX;
+    }
+
+    pRect->top = y - marginY;
+    // the line's height written out, where Android's calls GetHeight: the original has no copy of font.h's inline (#3901)
+    pRect->bottom =
+        y + (HALF_GLYPH_HEIGHT(Details.ScaleY, FONT_GLYPH_SIZE) + Details.ScaleY * FONT_LINE_SPACING) * NumberLines +
+        marginY;"""
+assert font_rect_old in s, "CFont::GetTextRect margin block not found!"
+s = s.replace(font_rect_old, font_rect_new, 1)
+open(p, "w").write(s)
+
+# S12c. hud.cpp: keep Mission Passed & Mission Title duration constant across resolutions (480x360/512x384)
+p = "src/Game/FrontEnd/hud.cpp"
+s = open(p).read()
+hud_bm1_old = "            if (RsGlobal.screenWidth - 20 > BigMessageX[BIG_MESSAGE_COMPLETE])"
+hud_bm1_new = "            if (620.0f > BigMessageX[BIG_MESSAGE_COMPLETE])"
+assert hud_bm1_old in s, "CHud::DrawSuccessFailedMessage BigMessageX threshold not found!"
+s = s.replace(hud_bm1_old, hud_bm1_new, 1)
+
+hud_bm2_old = "            if (RsGlobal.screenWidth - 20 > BigMessageX[BIG_MESSAGE_TITLE])"
+hud_bm2_new = "            if (620.0f > BigMessageX[BIG_MESSAGE_TITLE])"
+assert hud_bm2_old in s, "CHud::DrawMissionTitle BigMessageX threshold not found!"
+s = s.replace(hud_bm2_old, hud_bm2_new, 1)
+open(p, "w").write(s)
+
+# S12d. Frontend.cpp: scale DrawStandardMenus & PrintMap text wrap coordinates to resolution
+p = "src/Game/FrontEnd/Frontend.cpp"
+s = open(p).read()
+menu_wrap_old = """    CFont::SetOrientation(FO_LEFT);
+    CFont::SetWrapx(RsGlobal.screenWidth - 10);
+    CFont::SetRightJustifyWrap(10.0f);"""
+menu_wrap_new = """    CFont::SetOrientation(FO_LEFT);
+    CFont::SetWrapx(RsGlobal.screenWidth - StretchX(10.0f));
+    CFont::SetRightJustifyWrap(StretchX(10.0f));"""
+assert menu_wrap_old in s, "CMenuManager::DrawStandardMenus wrap not found!"
+s = s.replace(menu_wrap_old, menu_wrap_new, 1)
+
+map_wrap1_old = """                CFont::SetFontStyle(FO_FONT_STYLE_HEADING);
+                CFont::SetWrapx(640.0f);"""
+map_wrap1_new = """                CFont::SetFontStyle(FO_FONT_STYLE_HEADING);
+                CFont::SetWrapx(StretchX(640.0f));"""
+assert map_wrap1_old in s, "CMenuManager::PrintMap SetWrapx(640.0f) not found!"
+s = s.replace(map_wrap1_old, map_wrap1_new, 1)
+
+map_wrap2_old = """                CFont::SetWrapx(RsGlobal.screenWidth - 40);
+                CFont::SetRightJustifyWrap(84.0f);"""
+map_wrap2_new = """                CFont::SetWrapx(RsGlobal.screenWidth - StretchX(40.0f));
+                CFont::SetRightJustifyWrap(StretchX(84.0f));"""
+assert map_wrap2_old in s, "CMenuManager::PrintMap legend wrap not found!"
+s = s.replace(map_wrap2_old, map_wrap2_new, 1)
+
+map_wrap3_old = """    DisplayingMap = false;
+    CFont::SetWrapx(RsGlobal.screenWidth - 10);
+    CFont::SetRightJustifyWrap(10.0f);"""
+map_wrap3_new = """    DisplayingMap = false;
+    CFont::SetWrapx(RsGlobal.screenWidth - StretchX(10.0f));
+    CFont::SetRightJustifyWrap(StretchX(10.0f));"""
+assert map_wrap3_old in s, "CMenuManager::PrintMap helper wrap not found!"
+s = s.replace(map_wrap3_old, map_wrap3_new, 1)
+open(p, "w").write(s)
+
+# ==============================================================================
+# SilentPatchSA Batch 2 (adapted from SilentPatch, MIT License,
+# Copyright (c) 2024 Adrian Zdanowicz / Silent)
+# ==============================================================================
+
+# S13 & S14. script11.cpp: Gym glitch fix (COMMAND_GET_CURRENT_DATE) & CREATE_BIRDS float-as-int fix
+p = "src/Game/Control/script11.cpp"
+s = open(p).read()
+s11_inc_old = '#include "../Core/Clock.h"'
+s11_inc_new = '#include "../Core/Clock.h"\n#include "../Core/Stats.h"'
+assert s11_inc_old in s, "script11.cpp Clock.h include not found!"
+s = s.replace(s11_inc_old, s11_inc_new, 1)
+
+gym_old = """    case COMMAND_GET_CURRENT_DATE:
+        ScriptParams[0] = CClock::ms_nGameClockDays;
+        ScriptParams[1] = CClock::ms_nGameClockMonths;
+        StoreParameters(2);
+        return 0;"""
+gym_new = """    case COMMAND_GET_CURRENT_DATE:
+#ifdef PLATFORM_LINUX
+        if (strcmp(ScriptName, "gymbike") == 0 || strcmp(ScriptName, "gymbenc") == 0 ||
+            strcmp(ScriptName, "gymtrea") == 0 || strcmp(ScriptName, "gymdumb") == 0)
+        {
+            ScriptParams[0] = CStats::StatTypesInt[STAT_DAYS_PASSED_IN_GAME - FIRST_INT_STAT] + 1;
+            ScriptParams[1] = -1;
+        }
+        else
+#endif
+        {
+            ScriptParams[0] = CClock::ms_nGameClockDays;
+            ScriptParams[1] = CClock::ms_nGameClockMonths;
+        }
+        StoreParameters(2);
+        return 0;"""
+assert gym_old in s, "COMMAND_GET_CURRENT_DATE not found!"
+s = s.replace(gym_old, gym_new, 1)
+
+birds_old = """    case COMMAND_CREATE_BIRDS:
+        CollectParameters(8);
+        NewX = ScriptParams[0];
+        NewY = ScriptParams[1];
+        NewZ = ScriptParams[2];
+        XComponent = ScriptParams[3];
+        YComponent = ScriptParams[4];
+        ZComponent = ScriptParams[5];"""
+birds_new = """    case COMMAND_CREATE_BIRDS:
+        CollectParameters(8);
+#ifdef PLATFORM_LINUX
+        NewX = *(float *)&ScriptParams[0];
+        NewY = *(float *)&ScriptParams[1];
+        NewZ = *(float *)&ScriptParams[2];
+        XComponent = *(float *)&ScriptParams[3];
+        YComponent = *(float *)&ScriptParams[4];
+        ZComponent = *(float *)&ScriptParams[5];
+#else
+        NewX = ScriptParams[0];
+        NewY = ScriptParams[1];
+        NewZ = ScriptParams[2];
+        XComponent = ScriptParams[3];
+        YComponent = ScriptParams[4];
+        ZComponent = ScriptParams[5];
+#endif"""
+assert birds_old in s, "COMMAND_CREATE_BIRDS not found!"
+s = s.replace(birds_old, birds_new, 1)
+open(p, "w").write(s)
+
+# S15. script6.cpp & savegame_overlay.cpp: SCM mission & savegame bytecode fixes
+#      (Basketball, Quadruple Stunt Bonus, Sweet's Girl, Mountain Cloud Boys, Ice Cold Killa,
+#       Driving/Bike School Blackboard cones, Air Raid weapon restore, Supply Lines & Beefy Baron)
+p = "src/Game/Control/script6.cpp"
+s = open(p).read()
+
+scm_helpers = """#include <string.h>
+#ifdef PLATFORM_LINUX
+namespace {
+static uint8 *SpFindUniquePattern(uint8 *buf, size_t bufLen, const uint8 *pat, size_t patLen)
+{
+    if (!buf || !pat || patLen == 0 || bufLen < patLen)
+        return NULL;
+    uint8 *found = NULL;
+    for (size_t i = 0; i + patLen <= bufLen; i++)
+    {
+        if (memcmp(buf + i, pat, patLen) == 0)
+        {
+            if (found)
+                return NULL; // must match uniquely
+            found = buf + i;
+        }
+    }
+    return found;
+}
+
+static void SpBasketballFix(uint8 *pBuf, int32 nSize)
+{
+    int32 hits = 0;
+    for (int32 i = 0; i + 4 <= nSize && hits < 7; i++)
+    {
+        uint32 bits = 0;
+        memcpy(&bits, pBuf + i, 4);
+        float repl = 0.0f;
+        bool match = true;
+        switch (bits)
+        {
+        case 0x449DE19Au: repl = 1291.8f; break;     // Save pickup X
+        case 0xC4416AE1u: repl = -797.8284f; break;  // Save pickup Y
+        case 0x44886C7Bu: repl = 1089.5f; break;     // Save pickup Z
+        case 0x449DF852u: repl = 1286.8f; break;     // Save point X
+        case 0xC44225C3u: repl = -797.69f; break;    // Save point Y
+        case 0x44885C7Bu: repl = 1089.1f; break;     // Save point Z
+        case 0x43373AE1u: repl = 90.0f; break;       // Save point A
+        default: match = false; break;
+        }
+        if (match)
+        {
+            memcpy(pBuf + i, &repl, 4);
+            hits++;
+        }
+    }
+}
+
+static void SpQuadrupleStuntBonus()
+{
+    static const uint8 pat[10] = { 0x20, 0x00, 0x02, 0x60, 0x14, 0x06, 0x00, 0x00, 0x80, 0x40 };
+    static const uint8 repl[10] = { 0x18, 0x00, 0x02, 0x30, 0x14, 0x01, 0x04, 0x00, 0x00, 0x00 };
+    uint8 *m = SpFindUniquePattern(CTheScripts::ScriptSpace, SIZE_MAIN_SCRIPT, pat, sizeof(pat));
+    if (m)
+        memcpy(m, repl, sizeof(repl));
+}
+
+static void SpSweetsGirlFix(uint8 *missionBuf)
+{
+    const int32 offsets[2] = { 2510, 2680 };
+    for (int32 k = 0; k < 2; k++)
+    {
+        if (offsets[k] + 2 <= SIZE_MISSION_SCRIPT)
+        {
+            uint16 op = 0;
+            memcpy(&op, missionBuf + offsets[k], 2);
+            if (op == 0x0039u)
+            {
+                op = 0x0029u;
+                memcpy(missionBuf + offsets[k], &op, 2);
+            }
+        }
+    }
+}
+
+static void SpMountainCloudBoysFix(uint8 *missionBuf)
+{
+    static const uint8 pat[22] = {
+        0xD6, 0x00, 0x04, 0x00, 0x39, 0x00, 0x03, 0xEF, 0x00, 0x04, 0x02,
+        0x4D, 0x00, 0x01, 0x90, 0xF2, 0xFF, 0xFF, 0xD6, 0x00, 0x04, 0x01
+    };
+    static const uint8 repl[22] = {
+        0x00, 0x00, 0x00, 0x00, 0xD6, 0x00, 0x04, 0x03, 0x39, 0x00, 0x03, 0x2B,
+        0x00, 0x04, 0x0B, 0x39, 0x00, 0x03, 0xEF, 0x00, 0x04, 0x02
+    };
+    uint8 *m = SpFindUniquePattern(missionBuf, SIZE_MISSION_SCRIPT, pat, sizeof(pat));
+    if (m)
+        memcpy(m, repl, sizeof(repl));
+}
+
+static void SpIceColdKillaFix(uint8 *missionBuf)
+{
+    static const uint8 pat[5] = { 0x06, 0xB9, 0xA6, 0x27, 0x45 };
+    uint8 *m = SpFindUniquePattern(missionBuf, SIZE_MISSION_SCRIPT, pat, sizeof(pat));
+    if (m)
+    {
+        float v = 0.0f;
+        memcpy(&v, m + 1, 4);
+        v = -v;
+        memcpy(m + 1, &v, 4);
+    }
+}
+
+static void SpSupplyLinesFix(uint8 *missionBuf, bool isBeefyBaron)
+{
+    static const uint8 patBB[5] = { 0x06, 0xB8, 0x9E, 0x3A, 0x44 };
+    static const uint8 patSL[5] = { 0x06, 0xB8, 0x1E, 0x2F, 0x44 };
+    uint8 *m = SpFindUniquePattern(missionBuf, SIZE_MISSION_SCRIPT, isBeefyBaron ? patBB : patSL, 5);
+    if (m)
+    {
+        float z = 10.0f;
+        memcpy(m + 1, &z, 4);
+    }
+}
+
+static void SpDrivingSchoolConesFix(uint8 *missionBuf)
+{
+    static const uint8 pat[43] = {
+        0x04, 0x00, 0x02, 0x20, 0x03, 0x04, 0x00, 0xD6, 0x00, 0x04, 0x00, 0x1A, 0x00, 0x04, 0x2E, 0x02,
+        0x20, 0x03, 0x4D, 0x00, 0x01, 0x60, 0x75, 0xFF, 0xFF, 0xBE, 0x00, 0x08, 0x01, 0x07, 0x24, 0x03,
+        0x20, 0x03, 0x2E, 0x80, 0x08, 0x00, 0x02, 0x20, 0x03, 0x04, 0x01
+    };
+    static const uint8 patConeCoil[7] = { 0x1A, 0x00, 0x04, 0x17, 0x02, 0x20, 0x03 };
+    static const uint8 patBurnLap[7]  = { 0x1A, 0x00, 0x04, 0x23, 0x02, 0x20, 0x03 };
+    uint8 *m = SpFindUniquePattern(missionBuf, SIZE_MISSION_SCRIPT, pat, sizeof(pat));
+    uint8 *mCoil = SpFindUniquePattern(missionBuf, SIZE_MISSION_SCRIPT, patConeCoil, sizeof(patConeCoil));
+    uint8 *mBurn = SpFindUniquePattern(missionBuf, SIZE_MISSION_SCRIPT, patBurnLap, sizeof(patBurnLap));
+    if (m && mCoil && mBurn)
+    {
+        static const uint8 gotoSkip[7] = { 0x02, 0x00, 0x01, 0x8B, 0x75, 0xFF, 0xFF };
+        static const uint8 cmpVal[7]   = { 0x18, 0x00, 0x02, 0x20, 0x03, 0x04, 0x00 };
+        static const uint8 subDel[16]  = { 0x0C, 0x00, 0x02, 0x20, 0x03, 0x04, 0x01, 0x08, 0x01, 0x07, 0x24, 0x03, 0x20, 0x03, 0x2E, 0x80 };
+        memcpy(m, gotoSkip, sizeof(gotoSkip));
+        memcpy(m + 11, cmpVal, sizeof(cmpVal));
+        memcpy(m + 0x1B, subDel, sizeof(subDel));
+        int32 zero = 0;
+        memcpy(CTheScripts::ScriptSpace + 800, &zero, 4);
+        mCoil[3] = 30;
+        mBurn[3] = 42;
+    }
+}
+
+static void SpBikeSchoolConesFix(uint8 *missionBuf)
+{
+    static const uint8 pat[41] = {
+        0x04, 0x00, 0x02, 0x20, 0x03, 0x04, 0x00, 0xD6, 0x00, 0x04, 0x00, 0x1A, 0x00, 0x04, 0x2E, 0x02,
+        0x20, 0x03, 0x4D, 0x00, 0x01, 0xF8, 0xAD, 0xFF, 0xFF, 0x08, 0x01, 0x07, 0x24, 0x03, 0x20, 0x03,
+        0x2E, 0x80, 0x08, 0x00, 0x02, 0x20, 0x03, 0x04, 0x01
+    };
+    uint8 *m = SpFindUniquePattern(missionBuf, SIZE_MISSION_SCRIPT, pat, sizeof(pat));
+    if (m)
+    {
+        static const uint8 gotoSkip[7] = { 0x02, 0x00, 0x01, 0x21, 0xAE, 0xFF, 0xFF };
+        static const uint8 cmpVal[7]   = { 0x18, 0x00, 0x02, 0x20, 0x03, 0x04, 0x00 };
+        static const uint8 subDel[16]  = { 0x0C, 0x00, 0x02, 0x20, 0x03, 0x04, 0x01, 0x08, 0x01, 0x07, 0x24, 0x03, 0x20, 0x03, 0x2E, 0x80 };
+        memcpy(m, gotoSkip, sizeof(gotoSkip));
+        memcpy(m + 11, cmpVal, sizeof(cmpVal));
+        memcpy(m + 0x19, subDel, sizeof(subDel));
+        int32 zero = 0;
+        memcpy(CTheScripts::ScriptSpace + 800, &zero, 4);
+    }
+}
+
+static void SpAirRaidFix(uint8 *missionBuf)
+{
+    static const uint8 patSave[12] = { 0xBD, 0x01, 0x03, 0x65, 0x01, 0x06, 0x00, 0x03, 0x48, 0x01, 0x04, 0x00 };
+    static const uint8 patEnd[28]  = {
+        0xEF, 0x04, 0x0E, 0x06, 0x43, 0x41, 0x53, 0x49, 0x4E, 0x4F,
+        0xEF, 0x04, 0x0E, 0x0A, 0x4F, 0x4E, 0x5F, 0x4C, 0x4F, 0x4F, 0x4B, 0x45, 0x52, 0x53,
+        0xD8, 0x00, 0x51, 0x00
+    };
+    uint8 *mSave = SpFindUniquePattern(missionBuf, SIZE_MISSION_SCRIPT, patSave, sizeof(patSave));
+    uint8 *mEnd  = SpFindUniquePattern(missionBuf, SIZE_MISSION_SCRIPT, patEnd, sizeof(patEnd));
+    if (!mSave || !mEnd)
+        return;
+    size_t afterOff = (size_t)((mEnd + 28) - missionBuf);
+    if (afterOff + 80 > (size_t)SIZE_MISSION_SCRIPT)
+        return;
+
+    uint8 *out = missionBuf + afterOff;
+    uint8 *initOut = mSave + 5;
+    static const uint8 cmdGosub[3] = { 0x50, 0x00, 0x01 };
+    memcpy(initOut, cmdGosub, 3);
+    int32 offStore = -(int32)(out - missionBuf);
+    memcpy(initOut + 3, &offStore, 4);
+
+    static const uint8 storeBody[25] = {
+        0x06, 0x00, 0x03, 0x48, 0x01, 0x04, 0x00,
+        0xB8, 0x04, 0x02, 0x0C, 0x00, 0x04, 0x08, 0x03, 0x72, 0x01, 0x03, 0x73, 0x01, 0x03, 0x74, 0x01,
+        0x51, 0x00
+    };
+    memcpy(out, storeBody, sizeof(storeBody));
+    out += sizeof(storeBody);
+
+    int32 origCleanup = 0;
+    memcpy(&origCleanup, missionBuf + 0x1E, 4);
+    int32 offRestore = -(int32)(out - missionBuf);
+    memcpy(missionBuf + 0x1E, &offRestore, 4);
+
+    static const uint8 restorePre[5] = { 0x12, 0x81, 0x4D, 0x00, 0x01 };
+    memcpy(out, restorePre, sizeof(restorePre));
+    out += sizeof(restorePre);
+    memcpy(out, &origCleanup, 4);
+    out += 4;
+
+    static const uint8 restoreMid[26] = {
+        0x47, 0x02, 0x03, 0x74, 0x01,
+        0x8B, 0x03,
+        0xB2, 0x01, 0x02, 0x0C, 0x00, 0x03, 0x72, 0x01, 0x03, 0x73, 0x01,
+        0x49, 0x02, 0x03, 0x74, 0x01,
+        0x02, 0x00, 0x01
+    };
+    memcpy(out, restoreMid, sizeof(restoreMid));
+    out += sizeof(restoreMid);
+    memcpy(out, &origCleanup, 4);
+}
+
+static void ApplySilentPatchMissionFixes(int32 missionId)
+{
+    uint8 *missionBuf = &CTheScripts::ScriptSpace[SIZE_MAIN_SCRIPT];
+    switch (missionId)
+    {
+    case 0:
+        SpBasketballFix(missionBuf, SIZE_MISSION_SCRIPT);
+        SpQuadrupleStuntBonus();
+        break;
+    case 10:  SpSupplyLinesFix(missionBuf, true); break;
+    case 18:  SpSweetsGirlFix(missionBuf); break;
+    case 53:  SpMountainCloudBoysFix(missionBuf); break;
+    case 61:  SpIceColdKillaFix(missionBuf); break;
+    case 71:  SpDrivingSchoolConesFix(missionBuf); break;
+    case 72:  SpAirRaidFix(missionBuf); break;
+    case 73:  SpSupplyLinesFix(missionBuf, false); break;
+    case 120: SpBikeSchoolConesFix(missionBuf); break;
+    default: break;
+    }
+}
+} // namespace
+
+void ApplySilentPatchSaveLoadFixes()
+{
+    int32 headerSize = 0;
+    memcpy(&headerSize, &CTheScripts::ScriptSpace[3], 4);
+    if (headerSize > 0 && headerSize <= SIZE_MAIN_SCRIPT - 8)
+        SpBasketballFix(&CTheScripts::ScriptSpace[8], headerSize);
+    SpQuadrupleStuntBonus();
+}
+#endif"""
+
+assert "#include <string.h>" in s, "script6.cpp string.h include not found!"
+s = s.replace("#include <string.h>", scm_helpers, 1)
+
+s6_call_old = """            CTheScripts::WipeLocalVariableMemoryForMissionScript();
+            pNewOne = CTheScripts::StartNewScript(&CTheScripts::ScriptSpace[SIZE_MAIN_SCRIPT]);"""
+s6_call_new = """            CTheScripts::WipeLocalVariableMemoryForMissionScript();
+#ifdef PLATFORM_LINUX
+            ApplySilentPatchMissionFixes(ScriptParams[0]);
+#endif
+            pNewOne = CTheScripts::StartNewScript(&CTheScripts::ScriptSpace[SIZE_MAIN_SCRIPT]);"""
+assert s6_call_old in s, "script6.cpp StartNewScript mission launch not found!"
+s = s.replace(s6_call_old, s6_call_new, 1)
+open(p, "w").write(s)
+
+p = "src/Game/SaveLoad/savegame_overlay.cpp"
+s = open(p).read()
+sg_load_old = """            else
+                pNewScript->PCStack[loop2] = ScriptSpace + StackPointer;
+        }
+    }
+}"""
+sg_load_new = """            else
+                pNewScript->PCStack[loop2] = ScriptSpace + StackPointer;
+        }
+    }
+#ifdef PLATFORM_LINUX
+    extern void ApplySilentPatchSaveLoadFixes();
+    ApplySilentPatchSaveLoadFixes();
+#endif
+}"""
+assert sg_load_old in s, "CTheScripts::Load end in savegame_overlay.cpp not found!"
+s = s.replace(sg_load_old, sg_load_new, 1)
+open(p, "w").write(s)
+
+# S16. Renderer.cpp: RC vehicle streaming fix (use RC vehicle height & FindPlayerVehicle(-1, true))
+p = "src/Game/Core/Renderer.cpp"
+s = open(p).read()
+rc_stream_old = """    CPed *pPlayer = FindPlayerPed();
+    if (pPlayer && pPlayer->GetAreaCode() == AREA_MAIN_MAP)
+    {
+        float groundHeight = TheCamera.CalculateGroundHeight(0);
+        float buildingHeight = TheCamera.CalculateGroundHeight(2);
+        if (pPlayer->GetPosition().z - groundHeight > 50.0f && pPlayer->GetPosition().z - buildingHeight > 10.0f &&
+            FindPlayerVehicle())
+            ms_bInTheSky = true;"""
+rc_stream_new = """#ifdef PLATFORM_LINUX
+    CEntity *pPlayer = CWorld::Players[CWorld::PlayerInFocus].pRemoteVehicle;
+    if (!pPlayer)
+        pPlayer = FindPlayerVehicle();
+    if (!pPlayer)
+        pPlayer = FindPlayerPed();
+    if (pPlayer && pPlayer->GetAreaCode() == AREA_MAIN_MAP)
+    {
+        float groundHeight = TheCamera.CalculateGroundHeight(0);
+        float buildingHeight = TheCamera.CalculateGroundHeight(2);
+        if (pPlayer->GetPosition().z - groundHeight > 50.0f && pPlayer->GetPosition().z - buildingHeight > 10.0f &&
+            FindPlayerVehicle(-1, true))
+            ms_bInTheSky = true;
+#else
+    CPed *pPlayer = FindPlayerPed();
+    if (pPlayer && pPlayer->GetAreaCode() == AREA_MAIN_MAP)
+    {
+        float groundHeight = TheCamera.CalculateGroundHeight(0);
+        float buildingHeight = TheCamera.CalculateGroundHeight(2);
+        if (pPlayer->GetPosition().z - groundHeight > 50.0f && pPlayer->GetPosition().z - buildingHeight > 10.0f &&
+            FindPlayerVehicle())
+            ms_bInTheSky = true;
+#endif"""
+assert rc_stream_old in s, "CRenderer::ConstructRenderList ms_bInTheSky block not found!"
+s = s.replace(rc_stream_old, rc_stream_new, 1)
+open(p, "w").write(s)
+
+# S17a, S18, S19. Vehicle.cpp: impound list cleanup on ~CVehicle, double explosion fix, garage paint job preservation
+p = "src/Game/Vehicles/Vehicle.cpp"
+s = open(p).read()
+
+veh_dtor_old = """    CReplay::RecordVehicleDeleted(this);
+
+    CarAlarmState = 0;"""
+veh_dtor_new = """    CReplay::RecordVehicleDeleted(this);
+#ifdef PLATFORM_LINUX
+    CCarCtrl::RemoveFromInterestingVehicleList(this);
+#endif
+
+    CarAlarmState = 0;"""
+assert veh_dtor_old in s, "CVehicle::~CVehicle RecordVehicleDeleted not found!"
+s = s.replace(veh_dtor_old, veh_dtor_new, 1)
+
+veh_remap_old = """int32 CVehicle::GetRemapIndex()
+{
+    CVehicleModelInfo *pModelInfo = (CVehicleModelInfo *)CModelInfo::GetModelInfo(GetModelIndex());
+
+    for (int32 i = 0; i < pModelInfo->GetNumRemaps(); i++)
+    {
+        if (pModelInfo->GetRemapTxdIndex(i) == m_remapTxdIndex)
+            return i;
+    }
+
+    return -1;
+}"""
+veh_remap_new = """int32 CVehicle::GetRemapIndex()
+{
+    CVehicleModelInfo *pModelInfo = (CVehicleModelInfo *)CModelInfo::GetModelInfo(GetModelIndex());
+#ifdef PLATFORM_LINUX
+    int32 txdIdx = (m_remapTxdIndex != -1) ? m_remapTxdIndex : m_newRemapTxdIndex;
+    if (txdIdx == -1)
+        return -1;
+    for (int32 i = 0; i < pModelInfo->GetNumRemaps(); i++)
+    {
+        if (pModelInfo->GetRemapTxdIndex(i) == txdIdx)
+            return i;
+    }
+#else
+    for (int32 i = 0; i < pModelInfo->GetNumRemaps(); i++)
+    {
+        if (pModelInfo->GetRemapTxdIndex(i) == m_remapTxdIndex)
+            return i;
+    }
+#endif
+
+    return -1;
+}"""
+assert veh_remap_old in s, "CVehicle::GetRemapIndex not found!"
+s = s.replace(veh_remap_old, veh_remap_new, 1)
+
+veh_rmdrv_old = """void CVehicle::RemoveDriver(bool bDontTurnOffEngine)
+{
+    SetStatus(STATUS_ABANDONED);"""
+veh_rmdrv_new = """void CVehicle::RemoveDriver(bool bDontTurnOffEngine)
+{
+#ifdef PLATFORM_LINUX
+    if (GetStatus() != STATUS_WRECKED)
+        SetStatus(STATUS_ABANDONED);
+#else
+    SetStatus(STATUS_ABANDONED);
+#endif"""
+assert veh_rmdrv_old in s, "CVehicle::RemoveDriver not found!"
+s = s.replace(veh_rmdrv_old, veh_rmdrv_new, 1)
+open(p, "w").write(s)
+
+# S17b. garages.cpp: only allow impounding cars and bikes (not helis, planes, boats, trains, trailers)
+p = "src/Game/Control/garages.cpp"
+s = open(p).read()
+impound_old = """void CGarages::StoreCarInNearestImpoundingGarage(CVehicle *pVeh)
+{
+    Int32 ClosestGarage = -1;"""
+impound_new = """void CGarages::StoreCarInNearestImpoundingGarage(CVehicle *pVeh)
+{
+#ifdef PLATFORM_LINUX
+    if (!pVeh)
+        return;
+    bool bIsBike = (pVeh->GetBaseVehicleType() == VEHICLE_TYPE_BIKE);
+    bool bIsCar = (pVeh->GetBaseVehicleType() == VEHICLE_TYPE_CAR &&
+                   pVeh->GetVehicleType() != VEHICLE_TYPE_HELI &&
+                   pVeh->GetVehicleType() != VEHICLE_TYPE_PLANE &&
+                   pVeh->GetVehicleType() != VEHICLE_TYPE_TRAILER);
+    if (!bIsCar && !bIsBike)
+        return;
+#endif
+    Int32 ClosestGarage = -1;"""
+assert impound_old in s, "CGarages::StoreCarInNearestImpoundingGarage not found!"
+s = s.replace(impound_old, impound_new, 1)
+open(p, "w").write(s)
+
+# S20 & S28d. Automobile.cpp: nitrous reverse recharge fix + directional lights on flying components
+p = "src/Game/Vehicles/Automobile.cpp"
+s = open(p).read()
+nos_old = "        float fCooling = CMaths::Max(0.25f, 1.0f - m_fGasPedal);"
+nos_new = """#ifdef PLATFORM_LINUX
+        float fCooling = CMaths::Max(0.25f, (m_fGasPedal >= 0.0f) ? (1.0f - m_fGasPedal) : 1.0f);
+#else
+        float fCooling = CMaths::Max(0.25f, 1.0f - m_fGasPedal);
+#endif"""
+assert nos_old in s, "CAutomobile::NitrousControl fCooling not found!"
+s = s.replace(nos_old, nos_new, 1)
+
+fly_lit_old = """    if (m_nPhysicalFlags.bRenderScorched)
+        pComponent->m_nPhysicalFlags.bRenderScorched = true;
+
+    CWorld::Add(pComponent);"""
+fly_lit_new = """    if (m_nPhysicalFlags.bRenderScorched)
+        pComponent->m_nPhysicalFlags.bRenderScorched = true;
+#ifdef PLATFORM_LINUX
+    pComponent->m_nFlags.bLightObject = true;
+#endif
+
+    CWorld::Add(pComponent);"""
+assert fly_lit_old in s, "CAutomobile::SpawnFlyingComponent CWorld::Add not found!"
+s = s.replace(fly_lit_old, fly_lit_new, 1)
+open(p, "w").write(s)
+
+# S21. Fire.cpp: BMX on fire burns the BMX driver (if any), not CJ (already fixed upstream in #4951 under GTA_FIXES)
+p = "src/Game/Core/Fire.cpp"
+s = open(p).read()
+if "if (pVehicle->pDriver && pVehicle->pDriver == FindPlayerPed())" not in s:
+    bmx_old = """                    if (pVehicle->GetVehicleType() == VEHICLE_TYPE_BMX)
+                    {
+                        FindPlayerPed()->DoStuffToGoOnFire();
+                        gFireManager.StartFire(FindPlayerPed(), m_pEntityStartedFire, FIRE_DEFAULT_SIZE, true,
+                                               FIRE_ENTITY_BURN_TIME, FIRE_DEFAULT_GENERATIONS);"""
+    bmx_new = """                    if (pVehicle->GetVehicleType() == VEHICLE_TYPE_BMX)
+                    {
+#ifdef PLATFORM_LINUX
+                        if (pVehicle->pDriver)
+                        {
+                            gFireManager.StartFire(pVehicle->pDriver, m_pEntityStartedFire, FIRE_DEFAULT_SIZE, true,
+                                                   FIRE_ENTITY_BURN_TIME, FIRE_DEFAULT_GENERATIONS);
+                        }
+#else
+                        FindPlayerPed()->DoStuffToGoOnFire();
+                        gFireManager.StartFire(FindPlayerPed(), m_pEntityStartedFire, FIRE_DEFAULT_SIZE, true,
+                                               FIRE_ENTITY_BURN_TIME, FIRE_DEFAULT_GENERATIONS);
+#endif"""
+    assert bmx_old in s, "CFire BMX FindPlayerPed burn block not found!"
+    s = s.replace(bmx_old, bmx_new, 1)
+    open(p, "w").write(s)
+
+# S22. TaskCar.cpp: passenger-side carjacking inverted IsAlive check
+p = "src/Game/Task/TaskCar.cpp"
+s = open(p).read()
+carjack_old = """                        if (m_pTargetVehicle->pDriver->IsAlive())
+                            m_pTargetVehicle->pDriver->GetPedIntelligence()->AddTaskPrimaryMaybeInGroup(
+                                new CTaskComplexLeaveCarAndDie(m_pTargetVehicle,"""
+carjack_new = """#ifdef PLATFORM_LINUX
+                        if (!m_pTargetVehicle->pDriver->IsAlive())
+#else
+                        if (m_pTargetVehicle->pDriver->IsAlive())
+#endif
+                            m_pTargetVehicle->pDriver->GetPedIntelligence()->AddTaskPrimaryMaybeInGroup(
+                                new CTaskComplexLeaveCarAndDie(m_pTargetVehicle,"""
+assert carjack_old in s, "CTaskComplexEnterCar inverted IsAlive check not found!"
+s = s.replace(carjack_old, carjack_new, 1)
+open(p, "w").write(s)
+
+# S23. roadblocks.cpp: stop neutral-zone gang roadblocks from spawning CJ clones (modelId = 0)
+p = "src/Game/Control/roadblocks.cpp"
+s = open(p).read()
+rb_old = """    else if (pedType >= PEDTYPE_GANG1 && pedType <= PEDTYPE_GANG10)
+    {
+        for (i = 0; i < NUM_GANGS; i++)"""
+rb_new = """    else if (pedType >= PEDTYPE_GANG1 && pedType <= PEDTYPE_GANG10)
+    {
+#ifdef PLATFORM_LINUX
+        modelId = -1;
+#endif
+        for (i = 0; i < NUM_GANGS; i++)"""
+assert rb_old in s, "CRoadBlocks::GenerateRoadBlockPedsForCar gang loop not found!"
+s = s.replace(rb_old, rb_new, 1)
+open(p, "w").write(s)
+
+# S24. AEAudioUtility.cpp: double-precision audio uptime ms (fixes dancing minigame drift & div-by-zero)
+p = "src/Game/Audio/AEAudioUtility.cpp"
+s = open(p).read()
+ae_time_old = """uint64 CAEAudioUtility::GetCurrentTimeInMilliseconds()
+{
+    LARGE_INTEGER Counter;
+
+    QueryPerformanceCounter(&Counter);
+
+    return (uint64)((float)Counter.QuadPart / (float)Frequency.QuadPart * 1000.0f - StartTimeInMilliseconds);
+}"""
+ae_time_new = """uint64 CAEAudioUtility::GetCurrentTimeInMilliseconds()
+{
+    LARGE_INTEGER Counter;
+
+    QueryPerformanceCounter(&Counter);
+#ifdef PLATFORM_LINUX
+    if (Frequency.QuadPart <= 0)
+        return 0;
+    double ms = (double)Counter.QuadPart * 1000.0 / (double)Frequency.QuadPart - (double)StartTimeInMilliseconds;
+    return ms > 0.0 ? (uint64)ms : 0;
+#else
+    return (uint64)((float)Counter.QuadPart / (float)Frequency.QuadPart * 1000.0f - StartTimeInMilliseconds);
+#endif
+}"""
+assert ae_time_old in s, "CAEAudioUtility::GetCurrentTimeInMilliseconds not found!"
+s = s.replace(ae_time_old, ae_time_new, 1)
+open(p, "w").write(s)
+
+# S25. Game.cpp: reset leaked static state on New Game (ReInitGameObjectVariables)
+p = "src/Game/Core/Game.cpp"
+s = open(p).read()
+reinit_old = "    AudioEngine.ResetStatistics();"
+reinit_new = """    AudioEngine.ResetStatistics();
+#ifdef PLATFORM_LINUX
+    CPlayerPed::bHasDisplayedPlayerQuitEnterCarHelpText = false;
+    CGarages::RespraysAreFree = false;
+    CGarages::BombsAreFree = false;
+    CCarCtrl::LastTimeFireTruckCreated = 0;
+    CCarCtrl::LastTimeAmbulanceCreated = 0;
+    CStats::m_CycleSkillCounter = 0;
+    CStats::m_SwimUnderWaterCounter = 0;
+    CStats::m_WeaponCounter = 0;
+#endif"""
+assert reinit_old in s, "CGame::ReInitGameObjectVariables ResetStatistics not found!"
+s = s.replace(reinit_old, reinit_new, 1)
+open(p, "w").write(s)
+
+# S26. Coronas.cpp: PS2 sun glare, PS2 corona rotation & wet road reflections (RefFix)
+p = "src/Game/Renderer/Coronas.cpp"
+s = open(p).read()
+sun_glare_old = """                            if (aCoronas[Index].Identifier == SPECIALCORONA_SUNCORE)
+                                ShinyDudeScreen.z = RwCameraGetFarClipPlane(Scene.camera) * 0.95f;
+
+                            RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);"""
+sun_glare_new = """                            if (aCoronas[Index].Identifier == SPECIALCORONA_SUNCORE)
+                                ShinyDudeScreen.z = RwCameraGetFarClipPlane(Scene.camera) * 0.95f;
+
+#ifndef PLATFORM_LINUX
+                            RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+#endif"""
+assert sun_glare_old in s, "Coronas PS2 sun glare ZTESTENABLE not found!"
+s = s.replace(sun_glare_old, sun_glare_new, 1)
+
+cor_rot_old = """                                    aCoronas[Index].Blue / FogEffect, Intensity16, RecipZ * 20.0f, 0.0f, 255);"""
+cor_rot_new = """#ifdef PLATFORM_LINUX
+                                    aCoronas[Index].Blue / FogEffect, Intensity16, RecipZ, RecipZ * 20.0f, 255);
+#else
+                                    aCoronas[Index].Blue / FogEffect, Intensity16, RecipZ * 20.0f, 0.0f, 255);
+#endif"""
+assert cor_rot_old in s, "Coronas rotation call not found!"
+s = s.replace(cor_rot_old, cor_rot_new, 1)
+
+ref_fix_old = """                                    CSprite::RenderBufferedOneXLUSprite(
+                                        ShinyDudeScreenR.x, ShinyDudeScreenR.y, RwIm2DGetNearScreenZ(),"""
+ref_fix_new = """#ifdef PLATFORM_LINUX
+                                    CSprite::RenderBufferedOneXLUSprite(
+                                        ShinyDudeScreenR.x, ShinyDudeScreenR.y, 1.0f,
+#else
+                                    CSprite::RenderBufferedOneXLUSprite(
+                                        ShinyDudeScreenR.x, ShinyDudeScreenR.y, RwIm2DGetNearScreenZ(),
+#endif"""
+assert ref_fix_old in s, "Coronas RenderReflections RenderBufferedOneXLUSprite not found!"
+s = s.replace(ref_fix_old, ref_fix_new, 1)
+open(p, "w").write(s)
+
+# S27a. clouds.cpp: fix black shooting stars (unset texture raster before RwIm3DTransform)
+p = "src/Game/Renderer/clouds.cpp"
+s = open(p).read()
+star_old = """            if (RwIm3DTransform(TempVertexBuffer.m_3d, 2, NULL, rwIM3D_VERTEXXYZ | rwIM3D_VERTEXRGBA))"""
+star_new = """#ifdef PLATFORM_LINUX
+            RwRenderStateSet(rwRENDERSTATETEXTURERASTER, NULL);
+#endif
+            if (RwIm3DTransform(TempVertexBuffer.m_3d, 2, NULL, rwIM3D_VERTEXXYZ | rwIM3D_VERTEXRGBA))"""
+assert star_old in s, "CClouds shooting stars RwIm3DTransform not found!"
+s = s.replace(star_old, star_new, 1)
+open(p, "w").write(s)
+
+# S27b. Shadows.cpp: restore fire & pickup shadows (ALPHATESTFUNCTIONALWAYS during static/stored shadows)
+p = "src/Game/Renderer/Shadows.cpp"
+s = open(p).read()
+sh_stored_start_old = """    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, (void *)0);
+    RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
+
+    for (int32 ShadowNum = 0; ShadowNum < ShadowsStoredToBeRendered; ShadowNum++)"""
+sh_stored_start_new = """    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, (void *)0);
+    RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
+#ifdef PLATFORM_LINUX
+    void *prevAlphaTestFunc = NULL;
+    RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTION, &prevAlphaTestFunc);
+    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, (void *)rwALPHATESTFUNCTIONALWAYS);
+#endif
+
+    for (int32 ShadowNum = 0; ShadowNum < ShadowsStoredToBeRendered; ShadowNum++)"""
+assert sh_stored_start_old in s, "CShadows::RenderStoredShadows start not found!"
+s = s.replace(sh_stored_start_old, sh_stored_start_new, 1)
+
+sh_stored_end_old = """    RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
+
+    ShadowsStoredToBeRendered = 0;"""
+sh_stored_end_new = """    RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
+#ifdef PLATFORM_LINUX
+    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, prevAlphaTestFunc);
+#endif
+
+    ShadowsStoredToBeRendered = 0;"""
+assert sh_stored_end_old in s, "CShadows::RenderStoredShadows end not found!"
+s = s.replace(sh_stored_end_old, sh_stored_end_new, 1)
+
+sh_static_start_old = """    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, (void *)0);
+    RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
+
+    for (int32 ShadowNum = 0; ShadowNum < MAX_STATIC_SHADOWS; ShadowNum++)"""
+sh_static_start_new = """    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, (void *)0);
+    RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
+#ifdef PLATFORM_LINUX
+    void *prevAlphaTestFunc = NULL;
+    RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTION, &prevAlphaTestFunc);
+    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, (void *)rwALPHATESTFUNCTIONALWAYS);
+#endif
+
+    for (int32 ShadowNum = 0; ShadowNum < MAX_STATIC_SHADOWS; ShadowNum++)"""
+assert sh_static_start_old in s, "CShadows::RenderStaticShadows start not found!"
+s = s.replace(sh_static_start_old, sh_static_start_new, 1)
+
+sh_static_end_old = """    RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+}"""
+sh_static_end_new = """    RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+#ifdef PLATFORM_LINUX
+    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, prevAlphaTestFunc);
+#endif
+}"""
+assert sh_static_end_old in s, "CShadows::RenderStaticShadows end not found!"
+s = s.replace(sh_static_end_old, sh_static_end_new, 1)
+open(p, "w").write(s)
+
+# S28a,b. VehicleModelInfo.cpp: Dual rear wheels (RwMatrixUpdate), Hunter glass door fix & plane _prop alpha
+p = "src/Game/ModelInfo/VehicleModelInfo.cpp"
+s = open(p).read()
+
+prop_alpha_old = """        if (hasAlpha)
+            CVisibilityPlugins::SetAtomicRenderCallback(pAtomic,
+                                                        CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_BigVehicle);"""
+prop_alpha_new = """#ifdef PLATFORM_LINUX
+        if (hasAlpha || strstr(pName, "_prop") != NULL)
+#else
+        if (hasAlpha)
+#endif
+            CVisibilityPlugins::SetAtomicRenderCallback(pAtomic,
+                                                        CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_BigVehicle);"""
+assert prop_alpha_old in s, "SetAtomicRendererCB_BigVehicle hasAlpha not found!"
+s = s.replace(prop_alpha_old, prop_alpha_new, 1)
+
+drw_old = """                            static float DOUBLE_WHEEL_POS_MULT = 1.15f;
+                            pExtraMatrix->pos.x = -0.25f * DOUBLE_WHEEL_POS_MULT;"""
+drw_new = """                            static float DOUBLE_WHEEL_POS_MULT = 1.15f;
+                            pExtraMatrix->pos.x = -0.25f * DOUBLE_WHEEL_POS_MULT;
+#ifdef PLATFORM_LINUX
+                            RwMatrixUpdate(pExtraMatrix);
+#endif"""
+assert drw_old in s, "VehicleModelInfo DOUBLE_WHEEL_POS_MULT not found!"
+s = s.replace(drw_old, drw_new, 1)
+
+hunter_cb_old = "void CVehicleModelInfo::PreprocessHierarchy()"
+hunter_cb_new = """#ifdef PLATFORM_LINUX
+static RpAtomic *SpUnmarkHunterDoorCB(RpAtomic *atomic, void *)
+{
+    const char *nodeName = GetFrameNodeName(RpAtomicGetFrame(atomic));
+    if (nodeName && strncmp(nodeName, "door_lf", 7) == 0)
+        CVisibilityPlugins::ClearAtomicFlag(atomic, VEHICLE_ATOMIC_LEFT);
+    return atomic;
+}
+#endif
+
+void CVehicleModelInfo::PreprocessHierarchy()"""
+assert hunter_cb_old in s, "CVehicleModelInfo::PreprocessHierarchy header not found!"
+s = s.replace(hunter_cb_old, hunter_cb_new, 1)
+
+hunter_old = """                CVisibilityPlugins::SetAtomicRenderCallback(pAtomic, CVisibilityPlugins::RenderWheelAtomicCB);
+            }
+        }
+        i++;
+    }
+}"""
+hunter_new = """                CVisibilityPlugins::SetAtomicRenderCallback(pAtomic, CVisibilityPlugins::RenderWheelAtomicCB);
+            }
+        }
+        i++;
+    }
+#ifdef PLATFORM_LINUX
+    // Hunter glass door fix: unmark VEHICLE_ATOMIC_LEFT on door_lf* for vehicles using rustler anims
+    int32 animIdx = GetAnimFileIndex();
+    if (animIdx != -1)
+    {
+        static int32 s_rustlerAnimIdx = -2;
+        if (s_rustlerAnimIdx == -2)
+            s_rustlerAnimIdx = CAnimManager::GetAnimationBlockIndex("rustler");
+        if (animIdx == s_rustlerAnimIdx && m_pRwObject)
+            RpClumpForAllAtomics((RpClump *)m_pRwObject, SpUnmarkHunterDoorCB, NULL);
+    }
+#endif
+}"""
+assert hunter_old in s, "VehicleModelInfo PreprocessHierarchy end not found!"
+s = s.replace(hunter_old, hunter_new, 1)
+open(p, "w").write(s)
+
+# S28c. Heli.cpp & Planes.cpp: blurred helicopter rotors & plane propellers (exclude maverick & skimmer)
+p = "src/Game/Vehicles/Heli.cpp"
+s = open(p).read()
+heli_rotor_old = """    {
+        int32 alpha1 = ROTOR_MOVING_MAX_ALPHA, alpha2 = 0;
+        RpAtomic *pRotorAtomic = NULL;
+        RpAtomic **ppAtomicData = &pRotorAtomic;
+
+        if (m_aCarNodes[HELI_STATIC_ROTOR])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_STATIC_ROTOR], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, alpha1);
+        }
+
+        pRotorAtomic = NULL;
+        if (m_aCarNodes[HELI_STATIC_ROTOR2])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_STATIC_ROTOR2], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, alpha1);
+        }
+
+        pRotorAtomic = NULL;
+        if (m_aCarNodes[HELI_MOVING_ROTOR])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_MOVING_ROTOR], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, alpha2);
+        }
+
+        pRotorAtomic = NULL;
+        if (m_aCarNodes[HELI_MOVING_ROTOR2])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_MOVING_ROTOR2], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, alpha2);
+        }
+    }"""
+heli_rotor_new = """    {
+#ifdef PLATFORM_LINUX
+        bool bDisplayRotors = (GetModelIndex() != MODEL_MAVERICK);
+        bool bHasMoving1 = (m_aCarNodes[HELI_MOVING_ROTOR] != NULL && bDisplayRotors);
+        bool bHasMoving2 = (m_aCarNodes[HELI_MOVING_ROTOR2] != NULL && bDisplayRotors);
+        float fRotorSpeed = (m_fEngineSpeed > 0.0f) ? CMaths::Min(1.7f * (1.0f / 0.22f) * m_fEngineSpeed, 1.5f) : 0.0f;
+        float fMovingSpeed = (fRotorSpeed > 0.4f) ? (fRotorSpeed - 0.4f) : 0.0f;
+        int32 nStaticAlpha = (int32)CMaths::Min((1.5f - fRotorSpeed) * 255.0f, 255.0f);
+        int32 nMovingAlpha = (int32)CMaths::Min(fMovingSpeed * 175.0f, 175.0f);
+        RpAtomic *pRotorAtomic = NULL;
+        RpAtomic **ppAtomicData = &pRotorAtomic;
+
+        if (m_aCarNodes[HELI_STATIC_ROTOR])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_STATIC_ROTOR], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, bHasMoving1 ? nStaticAlpha : ROTOR_MOVING_MAX_ALPHA);
+        }
+        pRotorAtomic = NULL;
+        if (m_aCarNodes[HELI_STATIC_ROTOR2])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_STATIC_ROTOR2], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, bHasMoving2 ? nStaticAlpha : ROTOR_MOVING_MAX_ALPHA);
+        }
+        pRotorAtomic = NULL;
+        if (m_aCarNodes[HELI_MOVING_ROTOR])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_MOVING_ROTOR], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, bHasMoving1 ? nMovingAlpha : 0);
+        }
+        pRotorAtomic = NULL;
+        if (m_aCarNodes[HELI_MOVING_ROTOR2])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_MOVING_ROTOR2], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, bHasMoving2 ? nMovingAlpha : 0);
+        }
+#else
+        int32 alpha1 = ROTOR_MOVING_MAX_ALPHA, alpha2 = 0;
+        RpAtomic *pRotorAtomic = NULL;
+        RpAtomic **ppAtomicData = &pRotorAtomic;
+
+        if (m_aCarNodes[HELI_STATIC_ROTOR])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_STATIC_ROTOR], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, alpha1);
+        }
+
+        pRotorAtomic = NULL;
+        if (m_aCarNodes[HELI_STATIC_ROTOR2])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_STATIC_ROTOR2], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, alpha1);
+        }
+
+        pRotorAtomic = NULL;
+        if (m_aCarNodes[HELI_MOVING_ROTOR])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_MOVING_ROTOR], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, alpha2);
+        }
+
+        pRotorAtomic = NULL;
+        if (m_aCarNodes[HELI_MOVING_ROTOR2])
+        {
+            RwFrameForAllObjects(m_aCarNodes[HELI_MOVING_ROTOR2], GetCurrentAtomicObjectCB, ppAtomicData);
+            if (pRotorAtomic)
+                SetComponentAtomicAlpha(pRotorAtomic, alpha2);
+        }
+#endif
+    }"""
+assert heli_rotor_old in s, "CHeli::Render rotor alpha block not found!"
+s = s.replace(heli_rotor_old, heli_rotor_new, 1)
+open(p, "w").write(s)
+
+p = "src/Game/Vehicles/Planes.cpp"
+s = open(p).read()
+plane_prop_old = """void CPlane::Render()
+{
+    DontUseSmallerRemovalRange = CTimer::GetTimeInMilliseconds() + 3000;
+
+    CVehicle::Render();
+}"""
+plane_prop_new = """void CPlane::Render()
+{
+    DontUseSmallerRemovalRange = CTimer::GetTimeInMilliseconds() + 3000;
+#ifdef PLATFORM_LINUX
+    bool bDisplayProps = (GetModelIndex() != MODEL_SKIMMER);
+    bool bHasMoving1 = (m_aCarNodes[PLANE_MOVING_PROP] != NULL && bDisplayProps);
+    bool bHasMoving2 = (m_aCarNodes[PLANE_MOVING_PROP2] != NULL && bDisplayProps);
+    float fPropSpeed = (m_fEngineSpeed > 0.0f) ? CMaths::Min(1.7f * (1.0f / 0.31f) * m_fEngineSpeed, 1.5f) : 0.0f;
+    float fMovingSpeed = (fPropSpeed > 0.4f) ? (fPropSpeed - 0.4f) : 0.0f;
+    int32 nStaticAlpha = (int32)CMaths::Min((1.5f - fPropSpeed) * 255.0f, 255.0f);
+    int32 nMovingAlpha = (int32)CMaths::Min(fMovingSpeed * 175.0f, 175.0f);
+    RpAtomic *pPropAtomic = NULL;
+    RpAtomic **ppAtomicData = &pPropAtomic;
+
+    if (m_aCarNodes[PLANE_STATIC_PROP])
+    {
+        RwFrameForAllObjects(m_aCarNodes[PLANE_STATIC_PROP], GetCurrentAtomicObjectCB, ppAtomicData);
+        if (pPropAtomic)
+            SetComponentAtomicAlpha(pPropAtomic, bHasMoving1 ? nStaticAlpha : 255);
+    }
+    pPropAtomic = NULL;
+    if (m_aCarNodes[PLANE_STATIC_PROP2])
+    {
+        RwFrameForAllObjects(m_aCarNodes[PLANE_STATIC_PROP2], GetCurrentAtomicObjectCB, ppAtomicData);
+        if (pPropAtomic)
+            SetComponentAtomicAlpha(pPropAtomic, bHasMoving2 ? nStaticAlpha : 255);
+    }
+    pPropAtomic = NULL;
+    if (m_aCarNodes[PLANE_MOVING_PROP])
+    {
+        RwFrameForAllObjects(m_aCarNodes[PLANE_MOVING_PROP], GetCurrentAtomicObjectCB, ppAtomicData);
+        if (pPropAtomic)
+            SetComponentAtomicAlpha(pPropAtomic, bHasMoving1 ? nMovingAlpha : 0);
+    }
+    pPropAtomic = NULL;
+    if (m_aCarNodes[PLANE_MOVING_PROP2])
+    {
+        RwFrameForAllObjects(m_aCarNodes[PLANE_MOVING_PROP2], GetCurrentAtomicObjectCB, ppAtomicData);
+        if (pPropAtomic)
+            SetComponentAtomicAlpha(pPropAtomic, bHasMoving2 ? nMovingAlpha : 0);
+    }
+#endif
+
+    CVehicle::Render();
+}"""
+assert plane_prop_old in s, "CPlane::Render not found!"
+s = s.replace(plane_prop_old, plane_prop_new, 1)
+open(p, "w").write(s)
+
+# Optional dev-only Cheat / Test UI (--cheat-ui, OFF by default so public builds stay clean)
+if args.cheat_ui:
+    # C1. window_sdl2.cpp: FN+Y (or L1+R1+SELECT) toggle + D-Pad/A/B/L1/R1 navigation + button suppression
+    p = "port/linux/platform/window_sdl2.cpp"
+    s = open(p).read()
+    cheat_hdr_old = '#include "FrontEnd/Frontend.h"\n#include "Core/player.h"\n'
+    cheat_hdr_new = (
+        '#include "FrontEnd/Frontend.h"\n'
+        '#include "Core/player.h"\n'
+        'extern "C" bool G350CheatMenuIsOpen();\n'
+        'extern "C" void G350CheatMenuOnAction(int action);\n'
+    )
+    assert cheat_hdr_old in s, "window_sdl2.cpp header anchor not found for --cheat-ui!"
+    s = s.replace(cheat_hdr_old, cheat_hdr_new, 1)
+
+    cheat_tick_old = "Uint32 g350LastStartTick = 0;"
+    cheat_tick_new = (
+        "Uint32 g350LastStartTick = 0;\n"
+        "Uint32 g350CheatLastToggleTick = 0;\n"
+        "Uint32 g350CheatEatUntil = 0;"
+    )
+    assert cheat_tick_old in s, "window_sdl2.cpp g350LastStartTick not found for --cheat-ui!"
+    s = s.replace(cheat_tick_old, cheat_tick_new, 1)
+
+    cheat_ctrl_old = """                bool fn  = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_GUIDE) != 0;
+                bool bx  = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_X) != 0;
+                if ((sel && sta) || (fn && bx)) {
+                    event->type = PORT_EVENT_QUIT;
+                    return true;
+                }
+            }
+            int key = 0;
+            if (sdl.cbutton.button == SDL_CONTROLLER_BUTTON_START) {
+                if (down) {
+                    Uint32 now = SDL_GetTicks();
+                    if (now - g350LastStartTick < 250) break;
+                    g350LastStartTick = now;
+                }
+                key = rsESC;
+            } else if (FrontEndMenuManager.m_field5c) {"""
+    cheat_ctrl_new = """                bool fn  = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_GUIDE) != 0;
+                bool bx  = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_X) != 0;
+                bool by  = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_Y) != 0;
+                bool l1  = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) != 0;
+                bool r1  = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) != 0;
+                if ((sel && sta) || (fn && bx)) {
+                    event->type = PORT_EVENT_QUIT;
+                    return true;
+                }
+                if (!FrontEndMenuManager.m_field5c && ((fn && by) || (l1 && r1 && sel))) {
+                    Uint32 now = SDL_GetTicks();
+                    if (now - g350CheatLastToggleTick >= 200) {
+                        g350CheatLastToggleTick = now;
+                        g350CheatEatUntil = now + 250;
+                        G350CheatMenuOnAction(0);
+                    }
+                    break;
+                }
+            }
+            int key = 0;
+            if (sdl.cbutton.button == SDL_CONTROLLER_BUTTON_START) {
+                if (down) {
+                    if (G350CheatMenuIsOpen())
+                        G350CheatMenuOnAction(6);
+                    Uint32 now = SDL_GetTicks();
+                    if (now - g350LastStartTick < 250) break;
+                    g350LastStartTick = now;
+                }
+                key = rsESC;
+            } else if (!FrontEndMenuManager.m_field5c && G350CheatMenuIsOpen()) {
+                if (down) {
+                    switch (sdl.cbutton.button) {
+                    case SDL_CONTROLLER_BUTTON_DPAD_UP:         G350CheatMenuOnAction(1); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:       G350CheatMenuOnAction(2); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:       G350CheatMenuOnAction(3); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:      G350CheatMenuOnAction(4); break;
+                    case SDL_CONTROLLER_BUTTON_A:               G350CheatMenuOnAction(5); break;
+                    case SDL_CONTROLLER_BUTTON_B:
+                        G350CheatMenuOnAction(6);
+                        g350CheatEatUntil = SDL_GetTicks() + 250;
+                        break;
+                    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:    G350CheatMenuOnAction(7); break;
+                    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:   G350CheatMenuOnAction(8); break;
+                    }
+                }
+                break;
+            } else if (FrontEndMenuManager.m_field5c) {"""
+    assert cheat_ctrl_old in s, "window_sdl2.cpp ctrl_cases anchor not found for --cheat-ui!"
+    s = s.replace(cheat_ctrl_old, cheat_ctrl_new, 1)
+
+    cheat_pad_old = """        const G350Btn *map = (FindPlayerVehicle() != NULL) ? g350Layout.veh : g350Layout.foot;
+        for (int i = 0; i < 16; i++) {
+            if (map[i] != GB_NONE && IsG350BtnDown(c, map[i]))
+                state->buttons[i] = 0x80;
+        }
+        return true;"""
+    cheat_pad_new = """        bool cheatOpen = G350CheatMenuIsOpen();
+        bool fnDown = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_GUIDE) != 0;
+        bool eatBtns = cheatOpen || fnDown || (g350CheatEatUntil != 0 && SDL_GetTicks() < g350CheatEatUntil);
+        if (cheatOpen) {
+            state->axes[PORT_PAD_AXIS_X] = 0;
+            state->axes[PORT_PAD_AXIS_Y] = 0;
+        }
+        if (!eatBtns) {
+            const G350Btn *map = (FindPlayerVehicle() != NULL) ? g350Layout.veh : g350Layout.foot;
+            for (int i = 0; i < 16; i++) {
+                if (map[i] != GB_NONE && IsG350BtnDown(c, map[i]))
+                    state->buttons[i] = 0x80;
+            }
+        }
+        return true;"""
+    assert cheat_pad_old in s, "window_sdl2.cpp PortPadGetState anchor not found for --cheat-ui!"
+    s = s.replace(cheat_pad_old, cheat_pad_new, 1)
+    open(p, "w").write(s)
+
+    # C2. Game.cpp: run queued Cheat UI actions + freeze clock + wet roads override right after CWeather::Update(),
+    #               and FarClip / FogStart overrides right after CTimeCycle::Update()
+    p = "src/Game/Core/Game.cpp"
+    s = open(p).read()
+    game_proc_old = "void CGame::Process()\n{"
+    game_proc_new = (
+        '#ifdef PLATFORM_LINUX\n'
+        'extern "C" void G350CheatMenuProcess();\n'
+        'extern "C" void G350CheatMenuPostTimeCycle();\n'
+        '#endif\n\n'
+        'void CGame::Process()\n{'
+    )
+    assert game_proc_old in s, "CGame::Process anchor not found for --cheat-ui!"
+    s = s.replace(game_proc_old, game_proc_new, 1)
+
+    game_weather_old = "        CClock::Update();\n\n        CWeather::Update();"
+    game_weather_new = (
+        "        CClock::Update();\n\n"
+        "        CWeather::Update();\n"
+        "#ifdef PLATFORM_LINUX\n"
+        "        G350CheatMenuProcess();\n"
+        "#endif"
+    )
+    assert game_weather_old in s, "CGame::Process CWeather::Update anchor not found for --cheat-ui!"
+    s = s.replace(game_weather_old, game_weather_new, 1)
+
+    game_tc_old = "        CTimeCycle::Update();\n        CPopCycle::Update();"
+    game_tc_new = (
+        "        CTimeCycle::Update();\n"
+        "#ifdef PLATFORM_LINUX\n"
+        "        G350CheatMenuPostTimeCycle();\n"
+        "#endif\n"
+        "        CPopCycle::Update();"
+    )
+    assert game_tc_old in s, "CGame::Process CTimeCycle::Update anchor not found for --cheat-ui!"
+    s = s.replace(game_tc_old, game_tc_new, 1)
+    open(p, "w").write(s)
+
+    # C3. hud.cpp: C++98 Cheat / Test UI (Time, Freeze, Weather 0-22, Wet Roads, FarClip, FogStart, Vehicles, Heal, Wanted, Gear, Speed)
+    p = "src/Game/FrontEnd/hud.cpp"
+    s = open(p).read()
+    hud_inc_old = '#include "../Control/darkel.h"'
+    hud_inc_new = (
+        '#include "../Control/darkel.h"\n'
+        '#ifdef PLATFORM_LINUX\n'
+        '#include "../Core/TimeCycle.h"\n'
+        '#include "../Renderer/weather.h"\n'
+        '#include "../Control/cheat.h"\n'
+        '#endif'
+    )
+    assert hud_inc_old in s, "hud.cpp darkel.h include anchor not found for --cheat-ui!"
+    s = s.replace(hud_inc_old, hud_inc_new, 1)
+
+    cheat_hud_code = """#ifdef PLATFORM_LINUX
+namespace {
+
+enum G350CheatRow {
+    ROW_TIME = 0,
+    ROW_FREEZE_TIME,
+    ROW_WEATHER,
+    ROW_WET_ROADS,
+    ROW_FAR_CLIP,
+    ROW_FOG_START,
+    ROW_VEHICLE,
+    ROW_HEAL_FIX,
+    ROW_WANTED,
+    ROW_GEAR,
+    ROW_SPEED,
+    ROW_COUNT
+};
+
+struct G350VehEntry {
+    int modelId;
+    const char *name;
+};
+
+static const char *const kG350WeatherNames[23] = {
+    "00 ExSunny LA",    "01 Sunny LA",      "02 ExSunny Smog",  "03 Sunny Smog",
+    "04 Cloudy LA",     "05 Sunny SF",      "06 ExSunny SF",    "07 Cloudy SF",
+    "08 Rainy SF",      "09 Foggy SF",      "10 Sunny Vegas",   "11 ExSunny Vgs",
+    "12 Cloudy Vegas",  "13 ExSunny Cntry", "14 Sunny Cntry",   "15 Cloudy Cntry",
+    "16 Rainy Cntry",   "17 ExSunny Dsrt",  "18 Sunny Desert",  "19 Sandstorm",
+    "20 Underwater",    "21 ExColour 1",    "22 ExColour 2"
+};
+
+static const int kG350KeyWeathers[] = { 0, 8, 9, 16, 17, 19, 20 };
+static const int kG350NumKeyWeathers = (int)(sizeof(kG350KeyWeathers) / sizeof(kG350KeyWeathers[0]));
+
+static const int kG350TimePresets[] = { 0, 6, 12, 18, 21 };
+static const int kG350NumTimePresets = (int)(sizeof(kG350TimePresets) / sizeof(kG350TimePresets[0]));
+
+static const G350VehEntry kG350Vehicles[] = {
+    { MODEL_YOSEMITE, "Yosemite" },
+    { MODEL_PETRO,    "Tanker" },
+    { MODEL_HUNTER,   "Hunter" },
+    { MODEL_SPARROW,  "Sparrow" },
+    { MODEL_MAVERICK, "Maverick" },
+    { MODEL_DODO,     "Dodo" },
+    { MODEL_SKIMMER,  "Skimmer" },
+    { MODEL_INFERNUS, "Infernus" },
+    { MODEL_HYDRA,    "Hydra" },
+    { MODEL_BMX,      "BMX" },
+    { MODEL_RCBARON,  "RC Baron" }
+};
+static const int kG350NumVehicles = (int)(sizeof(kG350Vehicles) / sizeof(kG350Vehicles[0]));
+
+static const char *const kG350GearNames[] = {
+    "Weapons 1", "Weapons 2", "Weapons 3 HS", "Jetpack", "Parachute"
+};
+static const int kG350NumGears = (int)(sizeof(kG350GearNames) / sizeof(kG350GearNames[0]));
+
+static const float kG350Speeds[] = { 0.5f, 1.0f, 2.0f };
+static const char *const kG350SpeedNames[] = { "0.5x Slow", "1.0x Normal", "2.0x Fast" };
+static const int kG350NumSpeeds = 3;
+
+struct G350CheatState {
+    bool open;
+    int selected;
+    bool freezeTime;
+    uint8 frozenHour;
+    uint8 frozenMin;
+    int weatherIdx;
+    int wetMode; // 0=Auto, 1=Wet 100%, 2=Dry 0%
+    bool farClipOverride;
+    float farClipVal;
+    bool fogStartOverride;
+    float fogStartVal;
+    int vehIdx;
+    int gearIdx;
+    int speedIdx;
+    char status[64];
+    uint32 statusUntilMs;
+    int queue[16];
+    int qHead;
+    int qTail;
+};
+
+static G350CheatState gCheat = {
+    false, 0, false, 12, 0, 0, 0, false, 800.0f, false, 100.0f, 0, 0, 1, "", 0, {0}, 0, 0
+};
+
+static int G350RoundInt(float v) {
+    return (v >= 0.0f) ? (int)(v + 0.5f) : (int)(v - 0.5f);
+}
+
+static float G350SnapStep(float v, float step) {
+    return (float)G350RoundInt(v / step) * step;
+}
+
+static void G350CheatSetStatus(const char *msg) {
+    snprintf(gCheat.status, sizeof(gCheat.status), "%s", msg ? msg : "");
+    gCheat.statusUntilMs = CTimer::GetTimeInMilliseconds() + 3500;
+}
+
+static void G350CheatApplyTime(int hour) {
+    int h = ((hour % 24) + 24) % 24;
+    CClock::SetGameClock((uint8)h, 0, 0);
+    gCheat.frozenHour = (uint8)h;
+    gCheat.frozenMin = 0;
+    char buf[48];
+    snprintf(buf, sizeof(buf), "Time set to %02d:00", h);
+    G350CheatSetStatus(buf);
+}
+
+static void G350CheatApplyWeather(int w) {
+    int idx = ((w % 23) + 23) % 23;
+    gCheat.weatherIdx = idx;
+    CWeather::ForceWeatherNow((Int16)idx);
+    CWeather::WetRoads = IsRainy((Int16)idx) ? 1.0f : 0.0f;
+    char buf[48];
+    snprintf(buf, sizeof(buf), "Weather: %s", kG350WeatherNames[idx]);
+    G350CheatSetStatus(buf);
+}
+
+static void G350CheatHandleAction(int action) {
+    if (action == 1) { // UP
+        gCheat.selected = (gCheat.selected + ROW_COUNT - 1) % ROW_COUNT;
+        return;
+    }
+    if (action == 2) { // DOWN
+        gCheat.selected = (gCheat.selected + 1) % ROW_COUNT;
+        return;
+    }
+
+    int delta = 0;
+    bool fast = false;
+    bool confirm = (action == 5);
+    if (action == 3) delta = -1;
+    else if (action == 4) delta = 1;
+    else if (action == 7) { delta = -1; fast = true; }
+    else if (action == 8) { delta = 1; fast = true; }
+
+    switch (gCheat.selected) {
+    case ROW_TIME:
+        if (delta != 0) {
+            int step = fast ? (delta * 4) : delta;
+            G350CheatApplyTime((int)CClock::ms_nGameClockHours + step);
+        } else if (confirm) {
+            int cur = (int)CClock::ms_nGameClockHours;
+            int nextH = kG350TimePresets[0];
+            for (int i = 0; i < kG350NumTimePresets; i++) {
+                if (kG350TimePresets[i] == cur) {
+                    nextH = kG350TimePresets[(i + 1) % kG350NumTimePresets];
+                    break;
+                }
+                if (kG350TimePresets[i] > cur) {
+                    nextH = kG350TimePresets[i];
+                    break;
+                }
+            }
+            G350CheatApplyTime(nextH);
+        }
+        break;
+
+    case ROW_FREEZE_TIME:
+        if (delta != 0 || confirm) {
+            gCheat.freezeTime = !gCheat.freezeTime;
+            if (gCheat.freezeTime) {
+                gCheat.frozenHour = CClock::ms_nGameClockHours;
+                gCheat.frozenMin = CClock::ms_nGameClockMinutes;
+                G350CheatSetStatus("Clock Frozen: ON");
+            } else {
+                CClock::ms_nLastClockTick = CTimer::GetTimeInMilliseconds();
+                G350CheatSetStatus("Clock Frozen: OFF");
+            }
+        }
+        break;
+
+    case ROW_WEATHER:
+        if (delta != 0) {
+            if (fast) {
+                int curPos = 0;
+                for (int i = 0; i < kG350NumKeyWeathers; i++) {
+                    if (kG350KeyWeathers[i] == gCheat.weatherIdx) {
+                        curPos = i;
+                        break;
+                    }
+                    if (kG350KeyWeathers[i] < gCheat.weatherIdx)
+                        curPos = i;
+                }
+                int nextPos = (curPos + delta + kG350NumKeyWeathers) % kG350NumKeyWeathers;
+                G350CheatApplyWeather(kG350KeyWeathers[nextPos]);
+            } else {
+                G350CheatApplyWeather(gCheat.weatherIdx + delta);
+            }
+        } else if (confirm) {
+            if (CWeather::ForcedWeatherType >= 0) {
+                CWeather::ReleaseWeather();
+                G350CheatSetStatus("Weather Released (Auto)");
+            } else {
+                G350CheatApplyWeather(gCheat.weatherIdx);
+            }
+        }
+        break;
+
+    case ROW_WET_ROADS:
+        if (delta != 0 || confirm) {
+            int step = (delta != 0) ? delta : 1;
+            gCheat.wetMode = (gCheat.wetMode + step + 3) % 3;
+            if (gCheat.wetMode == 0) G350CheatSetStatus("Wet Roads: Auto");
+            else if (gCheat.wetMode == 1) G350CheatSetStatus("Wet Roads: Forced 100%");
+            else G350CheatSetStatus("Wet Roads: Forced Dry");
+        }
+        break;
+
+    case ROW_FAR_CLIP:
+        if (delta != 0) {
+            float step = fast ? 250.0f : 50.0f;
+            float base = gCheat.farClipOverride ? gCheat.farClipVal
+                                                : G350SnapStep(CTimeCycle::GetFarClip(), 50.0f);
+            float val = base + (float)delta * step;
+            if (val < 100.0f) val = 100.0f;
+            if (val > 4000.0f) val = 4000.0f;
+            gCheat.farClipOverride = true;
+            gCheat.farClipVal = val;
+            char buf[48];
+            snprintf(buf, sizeof(buf), "FarClip: %d", G350RoundInt(val));
+            G350CheatSetStatus(buf);
+        } else if (confirm) {
+            gCheat.farClipOverride = !gCheat.farClipOverride;
+            if (gCheat.farClipOverride) {
+                gCheat.farClipVal = G350SnapStep(CTimeCycle::GetFarClip(), 50.0f);
+                if (gCheat.farClipVal < 100.0f) gCheat.farClipVal = 100.0f;
+                char buf[48];
+                snprintf(buf, sizeof(buf), "FarClip Locked: %d", G350RoundInt(gCheat.farClipVal));
+                G350CheatSetStatus(buf);
+            } else {
+                G350CheatSetStatus("FarClip: Auto");
+            }
+        }
+        break;
+
+    case ROW_FOG_START:
+        if (delta != 0) {
+            float step = fast ? 100.0f : 25.0f;
+            float base = gCheat.fogStartOverride ? gCheat.fogStartVal
+                                                 : G350SnapStep(CTimeCycle::GetFogStart(), 25.0f);
+            float val = base + (float)delta * step;
+            if (val < -100.0f) val = -100.0f;
+            if (val > 3950.0f) val = 3950.0f;
+            gCheat.fogStartOverride = true;
+            gCheat.fogStartVal = val;
+            char buf[48];
+            snprintf(buf, sizeof(buf), "FogStart: %d", G350RoundInt(val));
+            G350CheatSetStatus(buf);
+        } else if (confirm) {
+            gCheat.fogStartOverride = !gCheat.fogStartOverride;
+            if (gCheat.fogStartOverride) {
+                gCheat.fogStartVal = G350SnapStep(CTimeCycle::GetFogStart(), 25.0f);
+                char buf[48];
+                snprintf(buf, sizeof(buf), "FogStart Locked: %d", G350RoundInt(gCheat.fogStartVal));
+                G350CheatSetStatus(buf);
+            } else {
+                G350CheatSetStatus("FogStart: Auto");
+            }
+        }
+        break;
+
+    case ROW_VEHICLE:
+        if (delta != 0) {
+            gCheat.vehIdx = (gCheat.vehIdx + delta + kG350NumVehicles) % kG350NumVehicles;
+        } else if (confirm) {
+            CPlayerPed *pPed = FindPlayerPed();
+            if (pPed) {
+                if (pPed->GetAreaCode() != AREA_MAIN_MAP) {
+                    G350CheatSetStatus("Go outside to spawn");
+                } else {
+                    CVehicle *pVeh = CCheat::VehicleCheat(kG350Vehicles[gCheat.vehIdx].modelId);
+                    char buf[48];
+                    if (pVeh)
+                        snprintf(buf, sizeof(buf), "Spawned %s", kG350Vehicles[gCheat.vehIdx].name);
+                    else
+                        snprintf(buf, sizeof(buf), "Spawn failed (pool full)");
+                    G350CheatSetStatus(buf);
+                }
+            }
+        }
+        break;
+
+    case ROW_HEAL_FIX:
+        if (confirm || delta != 0) {
+            CPlayerPed *pPed = FindPlayerPed();
+            if (pPed) {
+                pPed->m_nArmour = CWorld::Players[0].MaxArmour;
+                CCheat::HealthCheat();
+                G350CheatSetStatus("Full Health, Armor + Car Fix");
+            }
+        }
+        break;
+
+    case ROW_WANTED: {
+        CPlayerPed *pPed = FindPlayerPed();
+        if (!pPed) break;
+        if (delta != 0) {
+            int lvl = (int)pPed->GetWantedLevel() + delta;
+            if (lvl < 0) lvl = 0;
+            if (lvl > 6) lvl = 6;
+            if (lvl > 0 && CCheat::IsCheatActive(CCheat::NOTWANTED_CHEAT))
+                CCheat::ClearCheat(CCheat::NOTWANTED_CHEAT);
+            pPed->CheatWantedLevel(lvl);
+            char buf[48];
+            snprintf(buf, sizeof(buf), "Wanted Level: %d", lvl);
+            G350CheatSetStatus(buf);
+        } else if (confirm) {
+            CCheat::NotWantedCheat();
+            G350CheatSetStatus(CCheat::IsCheatActive(CCheat::NOTWANTED_CHEAT)
+                               ? "Never Wanted: ON" : "Never Wanted: OFF");
+        }
+        break;
+    }
+
+    case ROW_GEAR:
+        if (delta != 0) {
+            gCheat.gearIdx = (gCheat.gearIdx + delta + kG350NumGears) % kG350NumGears;
+        } else if (confirm) {
+            if (FindPlayerPed()) {
+                switch (gCheat.gearIdx) {
+                case 0: CCheat::WeaponCheat1(); break;
+                case 1: CCheat::WeaponCheat2(); break;
+                case 2: CCheat::WeaponCheat3(); break;
+                case 3: CCheat::JetpackCheat(); break;
+                case 4: CCheat::ParachuteCheat(); break;
+                }
+                char buf[48];
+                snprintf(buf, sizeof(buf), "Given: %s", kG350GearNames[gCheat.gearIdx]);
+                G350CheatSetStatus(buf);
+            }
+        }
+        break;
+
+    case ROW_SPEED:
+        if (delta != 0 || confirm) {
+            int step = (delta != 0) ? delta : 1;
+            gCheat.speedIdx = (gCheat.speedIdx + step + kG350NumSpeeds) % kG350NumSpeeds;
+            CTimer::SetTimeScale(kG350Speeds[gCheat.speedIdx]);
+            char buf[48];
+            snprintf(buf, sizeof(buf), "Game Speed: %s", kG350SpeedNames[gCheat.speedIdx]);
+            G350CheatSetStatus(buf);
+        }
+        break;
+    }
+}
+
+static void G350CheatPrintText(float x, float y, const char *ascii, int orient, const CRGBA &col) {
+    char gxt[96];
+    AsciiToGxtChar(ascii, gxt);
+    CFont::SetOrientation(orient);
+    CFont::SetColor(col);
+    CFont::PrintString(x, y, gxt);
+}
+
+} // namespace
+
+extern "C" bool G350CheatMenuIsOpen() {
+    return gCheat.open;
+}
+
+extern "C" void G350CheatMenuOnAction(int action) {
+    if (action == 0) {
+        gCheat.open = !gCheat.open;
+        if (gCheat.open) {
+            int curW = (CWeather::ForcedWeatherType >= 0) ? (int)CWeather::ForcedWeatherType
+                                                          : (int)CWeather::NewWeatherType;
+            if (curW < 0 || curW >= 23) curW = 0;
+            gCheat.weatherIdx = curW;
+        }
+        fprintf(stderr, "cheat-ui: %s\\n", gCheat.open ? "OPEN" : "CLOSED");
+        return;
+    }
+    if (action == 6) {
+        gCheat.open = false;
+        return;
+    }
+    int nextTail = (gCheat.qTail + 1) & 15;
+    if (nextTail != gCheat.qHead) {
+        gCheat.queue[gCheat.qTail] = action;
+        gCheat.qTail = nextTail;
+    }
+}
+
+extern "C" void G350CheatMenuProcess() {
+    if (FrontEndMenuManager.m_field5c) {
+        gCheat.open = false;
+        gCheat.qHead = gCheat.qTail;
+    } else {
+        while (gCheat.qHead != gCheat.qTail) {
+            int act = gCheat.queue[gCheat.qHead];
+            gCheat.qHead = (gCheat.qHead + 1) & 15;
+            if (gCheat.open)
+                G350CheatHandleAction(act);
+        }
+    }
+
+    if (gCheat.freezeTime) {
+        CClock::ms_nGameClockHours = gCheat.frozenHour;
+        CClock::ms_nGameClockMinutes = gCheat.frozenMin;
+        CClock::ms_nGameClockSeconds = 0;
+        CClock::ms_nLastClockTick = CTimer::GetTimeInMilliseconds();
+    }
+
+    if (gCheat.wetMode == 1)
+        CWeather::WetRoads = 1.0f;
+    else if (gCheat.wetMode == 2)
+        CWeather::WetRoads = 0.0f;
+}
+
+extern "C" void G350CheatMenuPostTimeCycle() {
+    if (gCheat.farClipOverride) {
+        float fc = gCheat.farClipVal;
+        if (fc < 50.0f) fc = 50.0f;
+        CTimeCycle::m_CurrentColours.m_fFarClip = fc;
+        if (TheCamera.m_pRwCamera)
+            RwCameraSetFarClipPlane(TheCamera.m_pRwCamera, fc);
+    }
+    if (gCheat.fogStartOverride) {
+        CTimeCycle::m_CurrentColours.m_fFogStart = gCheat.fogStartVal;
+    }
+    if (gCheat.farClipOverride || gCheat.fogStartOverride) {
+        // Prevent FarClip - FogStart <= 0 division-by-zero in GLES2 fog shader (ImplEnvMap.cpp)
+        float maxFog = CTimeCycle::m_CurrentColours.m_fFarClip - 1.0f;
+        if (CTimeCycle::m_CurrentColours.m_fFogStart > maxFog)
+            CTimeCycle::m_CurrentColours.m_fFogStart = maxFog;
+        if (TheCamera.m_pRwCamera)
+            TheCamera.m_pRwCamera->fogPlane = CTimeCycle::m_CurrentColours.m_fFogStart;
+    }
+}
+
+extern "C" void G350CheatMenuDraw() {
+    if (!gCheat.open || FrontEndMenuManager.m_field5c)
+        return;
+
+    CFont::RenderFontBuffer();
+
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, NULL);
+    RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
+    RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
+    RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+
+    const float panelL = SCALE_HUD_X(16.0f);
+    const float panelR = SCALE_HUD_X(326.0f);
+    const float panelT = SCALE_HUD_Y(14.0f);
+    const float panelB = SCALE_HUD_Y(304.0f);
+    const float borderX = SCALE_HUD_X(2.0f);
+    const float borderY = SCALE_HUD_Y(2.0f);
+    const float headerB = SCALE_HUD_Y(36.0f);
+    const float rowStartY = SCALE_HUD_Y(40.0f);
+    const float rowStepY = SCALE_HUD_Y(20.0f);
+
+    // Outer gold accent border + dark translucent panel + header strip
+    CSprite2d::DrawRect(CRect(panelL - borderX, panelT - borderY, panelR + borderX, panelB + borderY),
+                        CRGBA(245, 195, 65, 200));
+    CSprite2d::DrawRect(CRect(panelL, panelT, panelR, panelB), CRGBA(10, 12, 18, 215));
+    CSprite2d::DrawRect(CRect(panelL, panelT, panelR, headerB), CRGBA(26, 34, 52, 240));
+
+    // Selected row highlight bar
+    float selY = rowStartY + rowStepY * gCheat.selected;
+    CSprite2d::DrawRect(CRect(panelL + SCALE_HUD_X(4.0f), selY - SCALE_HUD_Y(1.0f),
+                              panelR - SCALE_HUD_X(4.0f), selY + rowStepY - SCALE_HUD_Y(2.0f)),
+                        CRGBA(245, 190, 50, 85));
+
+    CFont::SetBackground(false, false);
+    CFont::SetJustify(false);
+    CFont::SetProportional(true);
+    CFont::SetFontStyle(FO_FONT_STYLE_STANDARD);
+    CFont::SetDropShadowPosition(0);
+    CFont::SetEdge(1);
+    CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+    CFont::SetAlphaFade(255.0f);
+    CFont::SetSlant(0.0f);
+    CFont::SetWrapx((float)RsGlobal.screenWidth);
+    CFont::SetRightJustifyWrap(0.0f);
+
+    // Header text
+    CFont::SetScale(SCALE_HUD_X(0.35f), SCALE_HUD_Y(0.72f));
+    G350CheatPrintText(panelL + SCALE_HUD_X(8.0f), panelT + SCALE_HUD_Y(3.5f),
+                       "G350 TEST MENU", FO_LEFT, CRGBA(255, 215, 75, 255));
+    G350CheatPrintText(panelR - SCALE_HUD_X(8.0f), panelT + SCALE_HUD_Y(3.5f),
+                       "FN+Y", FO_RIGHT, CRGBA(180, 190, 205, 255));
+
+    // Rows
+    static const char *const kRowLabels[ROW_COUNT] = {
+        "Time", "Freeze Time", "Weather", "Wet Roads",
+        "FarClip", "FogStart",
+        "Spawn Veh", "Heal + Fix", "Wanted", "Gear", "Game Speed"
+    };
+
+    CFont::SetScale(SCALE_HUD_X(0.31f), SCALE_HUD_Y(0.64f));
+    for (int i = 0; i < ROW_COUNT; i++) {
+        char val[48];
+        val[0] = 0;
+        switch (i) {
+        case ROW_TIME:
+            snprintf(val, sizeof(val), "%02d:%02d",
+                     (int)CClock::ms_nGameClockHours, (int)CClock::ms_nGameClockMinutes);
+            break;
+        case ROW_FREEZE_TIME:
+            snprintf(val, sizeof(val), "%s", gCheat.freezeTime ? "ON" : "OFF");
+            break;
+        case ROW_WEATHER: {
+            int w = gCheat.weatherIdx;
+            if (w < 0 || w >= 23) w = 0;
+            snprintf(val, sizeof(val), "%s %s", kG350WeatherNames[w],
+                     (CWeather::ForcedWeatherType >= 0) ? "(L)" : "(A)");
+            break;
+        }
+        case ROW_WET_ROADS:
+            if (gCheat.wetMode == 0)
+                snprintf(val, sizeof(val), "Auto (%d%%)", (int)(CWeather::WetRoads * 100.0f + 0.5f));
+            else if (gCheat.wetMode == 1)
+                snprintf(val, sizeof(val), "Wet 100%%");
+            else
+                snprintf(val, sizeof(val), "Dry 0%%");
+            break;
+        case ROW_FAR_CLIP:
+            if (gCheat.farClipOverride)
+                snprintf(val, sizeof(val), "%d (L)", G350RoundInt(CTimeCycle::GetFarClip()));
+            else
+                snprintf(val, sizeof(val), "Auto (%d)", G350RoundInt(CTimeCycle::GetFarClip()));
+            break;
+        case ROW_FOG_START:
+            if (gCheat.fogStartOverride)
+                snprintf(val, sizeof(val), "%d (L)", G350RoundInt(CTimeCycle::GetFogStart()));
+            else
+                snprintf(val, sizeof(val), "Auto (%d)", G350RoundInt(CTimeCycle::GetFogStart()));
+            break;
+        case ROW_VEHICLE:
+            snprintf(val, sizeof(val), "%s", kG350Vehicles[gCheat.vehIdx].name);
+            break;
+        case ROW_HEAL_FIX:
+            snprintf(val, sizeof(val), "Press A");
+            break;
+        case ROW_WANTED:
+            if (CCheat::IsCheatActive(CCheat::NOTWANTED_CHEAT))
+                snprintf(val, sizeof(val), "Never");
+            else if (FindPlayerWanted())
+                snprintf(val, sizeof(val), "%d Stars", (int)FindPlayerWanted()->m_WantedLevel);
+            else
+                snprintf(val, sizeof(val), "0 Stars");
+            break;
+        case ROW_GEAR:
+            snprintf(val, sizeof(val), "%s", kG350GearNames[gCheat.gearIdx]);
+            break;
+        case ROW_SPEED:
+            snprintf(val, sizeof(val), "%s", kG350SpeedNames[gCheat.speedIdx]);
+            break;
+        }
+
+        bool sel = (i == gCheat.selected);
+        CRGBA lblCol = sel ? CRGBA(255, 225, 85, 255) : CRGBA(225, 228, 235, 255);
+        CRGBA valCol = sel ? CRGBA(120, 245, 255, 255) : CRGBA(185, 200, 215, 255);
+        float y = rowStartY + rowStepY * i + SCALE_HUD_Y(1.5f);
+        G350CheatPrintText(panelL + SCALE_HUD_X(10.0f), y, kRowLabels[i], FO_LEFT, lblCol);
+        G350CheatPrintText(panelR - SCALE_HUD_X(10.0f), y, val, FO_RIGHT, valCol);
+    }
+
+    // Status line
+    if (gCheat.status[0] && CTimer::GetTimeInMilliseconds() < gCheat.statusUntilMs) {
+        CFont::SetScale(SCALE_HUD_X(0.28f), SCALE_HUD_Y(0.58f));
+        G350CheatPrintText(panelL + SCALE_HUD_X(10.0f), SCALE_HUD_Y(263.0f),
+                           gCheat.status, FO_LEFT, CRGBA(115, 255, 135, 255));
+    }
+
+    // Footer legend
+    CFont::SetScale(SCALE_HUD_X(0.26f), SCALE_HUD_Y(0.54f));
+    G350CheatPrintText(panelL + SCALE_HUD_X(10.0f), SCALE_HUD_Y(282.0f),
+                       "UD:Sel  LR:Set  L1/R1:Skip  A:Do  B:Off", FO_LEFT, CRGBA(180, 188, 200, 255));
+
+    CFont::RenderFontBuffer();
+    CFont::SetEdge(0);
+    CFont::SetWrapx((float)RsGlobal.screenWidth);
+    CFont::SetRightJustifyWrap(0.0f);
+}
+#endif
+
+void CHud::Draw()"""
+
+    assert "void CHud::Draw()" in s, "CHud::Draw not found for --cheat-ui!"
+    s = s.replace("void CHud::Draw()", cheat_hud_code, 1)
+
+    hud_draw_end_old = "    DrawBustedWastedMessage();\n}"
+    hud_draw_end_new = "    DrawBustedWastedMessage();\n#ifdef PLATFORM_LINUX\n    G350CheatMenuDraw();\n#endif\n}"
+    assert hud_draw_end_old in s, "CHud::Draw DrawBustedWastedMessage anchor not found for --cheat-ui!"
+    s = s.replace(hud_draw_end_old, hud_draw_end_new, 1)
+    open(p, "w").write(s)
+
+    mode_label += " + CheatUI"
+
+print(f"v1.3 (PGO + Mali-G31 + SilentPatch Batch 1 & 2) patches applied cleanly ({mode_label})!")
