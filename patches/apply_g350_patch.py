@@ -49,6 +49,8 @@ BattleXP G350 (RK3326 / Mali-G31 / dArkOSen) v1.3 (PGO + Mali-G31 + SilentPatch 
       S27. White shooting stars (CClouds) & static/stored shadow alpha test fix (CShadows)
       S28. Dual rear wheels (RwMatrixUpdate), Hunter glass door fix, blurred heli rotors & plane props
            (excluding maverick/skimmer), and directional lighting on flying car parts
+      S29. CTheZones::ZonesVisited out-of-bounds fix (zones.cpp) + Fx_c::AddDebris debrisId mask (fx.cpp)
+      S30. RWMBR DXTTextureSwizzler DXT1A RGBA5551 & c0<=c1 fix (fixes bicycle wheels & open-roof car interiors)
 """
 import argparse
 import os
@@ -75,6 +77,7 @@ if not args.no_git_reset:
         "port/linux/platform/window_sdl2.cpp",
         "port/linux/platform/osw_linux.cpp",
         "port/linux/renderer/glue/rwmbr_gl.cpp",
+        "port/linux/renderer/RWMBR/SDK/driver/mbr/DXTTextureSwizzler.cpp",
         "port/linux/renderer/RWMBR/SDK/rq/RenderQueue.h",
         "port/linux/renderer/RWMBR/SDK/rq/RenderQueue.cpp",
         "port/linux/renderer/RWMBR/SDK/rq/es2/RQES2Shader.cpp",
@@ -92,6 +95,8 @@ if not args.no_git_reset:
         "src/Game/Core/Renderer.cpp",
         "src/Game/Core/FileLoader_overlay.cpp",
         "src/Game/Core/Init_overlay.cpp",
+        "src/Game/Core/zones.cpp",
+        "src/Game/Effects/fx.cpp",
         "src/Game/FrontEnd/Frontend.cpp",
         "src/Game/FrontEnd/hud.cpp",
         "src/Game/ModelInfo/VehicleModelInfo.cpp",
@@ -2573,6 +2578,299 @@ plane_prop_new = """void CPlane::Render()
 }"""
 assert plane_prop_old in s, "CPlane::Render not found!"
 s = s.replace(plane_prop_old, plane_prop_new, 1)
+open(p, "w").write(s)
+
+# S29. CTheZones::ZonesVisited OOB fix (zones.cpp) + Fx_c::AddDebris debrisId mask (fx.cpp)
+p = "src/Game/Core/zones.cpp"
+s = open(p).read()
+zones_inc_old = '#include "Camera.h"\n#include <string.h>'
+zones_inc_new = '#include "Camera.h"\n#include <string.h>\n#ifdef GTA_FIXES\n#include <math.h>\n#endif'
+if zones_inc_new not in s:
+    assert zones_inc_old in s, "zones.cpp include anchor not found!"
+    s = s.replace(zones_inc_old, zones_inc_new, 1)
+
+zones_get_old = """bool8 CTheZones::GetCurrentZoneLockedOrUnlocked(float x, float y)
+{
+    if (ZonesVisited[(UInt8)((x + 3000.0f) / ZONES_VISITED_CELL_SIZE)]
+                    [ZONES_VISITED_GRID_SIZE - 1 - (UInt8)((y + 3000.0f) / ZONES_VISITED_CELL_SIZE)])
+        return true;
+    return false;
+}"""
+zones_get_new = """bool8 CTheZones::GetCurrentZoneLockedOrUnlocked(float x, float y)
+{
+#ifdef GTA_FIXES
+    if (!(x >= -3000.0f && x < 3000.0f && y >= -3000.0f && y < 3000.0f))
+        return true;
+    int32 ix = (int32)floorf((x + 3000.0f) / ZONES_VISITED_CELL_SIZE);
+    int32 iy = ZONES_VISITED_GRID_SIZE - 1 - (int32)floorf((y + 3000.0f) / ZONES_VISITED_CELL_SIZE);
+    if (ix < 0 || ix >= ZONES_VISITED_GRID_SIZE || iy < 0 || iy >= ZONES_VISITED_GRID_SIZE)
+        return true;
+    return ZonesVisited[ix][iy] != 0;
+#else
+    if (ZonesVisited[(UInt8)((x + 3000.0f) / ZONES_VISITED_CELL_SIZE)]
+                    [ZONES_VISITED_GRID_SIZE - 1 - (UInt8)((y + 3000.0f) / ZONES_VISITED_CELL_SIZE)])
+        return true;
+    return false;
+#endif
+}"""
+if zones_get_new not in s:
+    assert zones_get_old in s, "CTheZones::GetCurrentZoneLockedOrUnlocked not found!"
+    s = s.replace(zones_get_old, zones_get_new, 1)
+
+zones_set_old = """    if (!CTheScripts::bPlayerIsOffTheMap && CGame::currArea == AREA_MAIN_MAP)
+    {
+        if (!GetCurrentZoneLockedOrUnlocked(playerPosn.x, playerPosn.y))
+        {
+            ZonesVisited[(UInt8)((playerPosn.x + 3000.0f) / ZONES_VISITED_CELL_SIZE)]
+                        [ZONES_VISITED_GRID_SIZE - 1 - (UInt8)((playerPosn.y + 3000.0f) / ZONES_VISITED_CELL_SIZE)] =
+                            true;
+            ZonesRevealed++;
+        }
+    }"""
+zones_set_new = """    if (!CTheScripts::bPlayerIsOffTheMap && CGame::currArea == AREA_MAIN_MAP)
+    {
+#ifdef GTA_FIXES
+        if (playerPosn.x >= -3000.0f && playerPosn.x < 3000.0f &&
+            playerPosn.y >= -3000.0f && playerPosn.y < 3000.0f)
+        {
+            int32 ix = (int32)floorf((playerPosn.x + 3000.0f) / ZONES_VISITED_CELL_SIZE);
+            int32 iy = ZONES_VISITED_GRID_SIZE - 1 - (int32)floorf((playerPosn.y + 3000.0f) / ZONES_VISITED_CELL_SIZE);
+            if (ix >= 0 && ix < ZONES_VISITED_GRID_SIZE && iy >= 0 && iy < ZONES_VISITED_GRID_SIZE &&
+                !ZonesVisited[ix][iy])
+            {
+                ZonesVisited[ix][iy] = true;
+                ZonesRevealed++;
+            }
+        }
+#else
+        if (!GetCurrentZoneLockedOrUnlocked(playerPosn.x, playerPosn.y))
+        {
+            ZonesVisited[(UInt8)((playerPosn.x + 3000.0f) / ZONES_VISITED_CELL_SIZE)]
+                        [ZONES_VISITED_GRID_SIZE - 1 - (UInt8)((playerPosn.y + 3000.0f) / ZONES_VISITED_CELL_SIZE)] =
+                            true;
+            ZonesRevealed++;
+        }
+#endif
+    }"""
+if zones_set_new not in s:
+    assert zones_set_old in s, "CTheZones::SetCurrentZoneAsUnlocked not found!"
+    s = s.replace(zones_set_old, zones_set_new, 1)
+open(p, "w").write(s)
+
+p = "src/Game/Effects/fx.cpp"
+s = open(p).read()
+fx_debris_old = """        g_fx.m_fxSysDebris->EnablePrim(3, false);
+        g_fx.m_fxSysDebris->EnablePrim(debrisId, true);"""
+fx_debris_new = """        g_fx.m_fxSysDebris->EnablePrim(3, false);
+#ifdef GTA_FIXES
+        debrisId &= 3;
+#endif
+        g_fx.m_fxSysDebris->EnablePrim(debrisId, true);"""
+if fx_debris_new not in s:
+    assert fx_debris_old in s, "Fx_c::AddDebris EnablePrim not found!"
+    s = s.replace(fx_debris_old, fx_debris_new, 1)
+open(p, "w").write(s)
+
+# S30. DXTTextureSwizzler.cpp: Fix DXT1A RGBA5551 opaque blocks & c0 <= c1 transparency
+#      (fixes bicycle wheels like bmxwheel/mtbikewheel64 & open-roof car interiors like blade/savanna/tornado/broadway)
+p = "port/linux/renderer/RWMBR/SDK/driver/mbr/DXTTextureSwizzler.cpp"
+s = open(p).read()
+dxt16_old = """    if (!doColorCompare || colorTable[0] >= colorTable[1])
+    {
+        colorTable[2] = (((2 * (colorTable[0] >> 11) + (colorTable[1] >> 11)) / 3) << 11) |
+                        (((2 * ((colorTable[0] >> 5) & 0x3F) + ((colorTable[1] >> 5) & 0x3F)) / 3) << 5) |
+                        ((2 * (colorTable[0] & 0x1F) + (colorTable[1] & 0x1F)) / 3);
+
+        colorTable[3] = ((((colorTable[0] >> 11) + 2 * (colorTable[1] >> 11)) / 3) << 11) |
+                        (((((colorTable[0] >> 5) & 0x3F) + 2 * ((colorTable[1] >> 5) & 0x3F)) / 3) << 5) |
+                        (((colorTable[0] & 0x1F) + 2 * (colorTable[1] & 0x1F)) / 3);
+    }
+    else
+    {
+        colorTable[2] = ((((colorTable[0] >> 11) + (colorTable[1] >> 11)) / 2) << 11) |
+                        (((((colorTable[0] >> 5) & 0x3F) + ((colorTable[1] >> 5) & 0x3F)) / 2) << 5) |
+                        (((colorTable[0] & 0x1F) + (colorTable[1] & 0x1F)) / 2);
+        colorTable[3] = 0;
+    }
+
+    switch (targetFormat)
+    {
+    case GL_UNSIGNED_SHORT_4_4_4_4:
+        colorTable[0] = (colorTable[0] & 0xF000) | ((colorTable[0] << 1) & 0x0F00) | ((colorTable[0] << 3) & 0x00F0);
+        colorTable[1] = (colorTable[1] & 0xF000) | ((colorTable[1] << 1) & 0x0F00) | ((colorTable[1] << 3) & 0x00F0);
+        colorTable[2] = (colorTable[2] & 0xF000) | ((colorTable[2] << 1) & 0x0F00) | ((colorTable[2] << 3) & 0x00F0);
+        colorTable[3] = (colorTable[3] & 0xF000) | ((colorTable[3] << 1) & 0x0F00) | ((colorTable[3] << 3) & 0x00F0);
+
+        OrBlockToPixels(dxtBlock, pixels, pitch, colorTable);
+        return;
+
+    case GL_UNSIGNED_SHORT_5_5_5_1:
+        if (colorTable[3] == 0)
+        {
+            colorTable[0] = (colorTable[0] & 0xFFC0) | ((colorTable[0] << 1) & 0x3E) | 1;
+            colorTable[1] = (colorTable[1] & 0xFFC0) | ((colorTable[1] << 1) & 0x3E) | 1;
+            colorTable[2] = (colorTable[2] & 0xFFC0) | ((colorTable[2] << 1) & 0x3E) | 1;
+            colorTable[3] = colorTable[2] & ~1;
+        }
+        break;
+    }"""
+dxt16_new = """    const bool isTransparentBlock = doColorCompare && (colorTable[0] <= colorTable[1]);
+
+    if (!isTransparentBlock)
+    {
+        colorTable[2] = (((2 * (colorTable[0] >> 11) + (colorTable[1] >> 11)) / 3) << 11) |
+                        (((2 * ((colorTable[0] >> 5) & 0x3F) + ((colorTable[1] >> 5) & 0x3F)) / 3) << 5) |
+                        ((2 * (colorTable[0] & 0x1F) + (colorTable[1] & 0x1F)) / 3);
+
+        colorTable[3] = ((((colorTable[0] >> 11) + 2 * (colorTable[1] >> 11)) / 3) << 11) |
+                        (((((colorTable[0] >> 5) & 0x3F) + 2 * ((colorTable[1] >> 5) & 0x3F)) / 3) << 5) |
+                        (((colorTable[0] & 0x1F) + 2 * (colorTable[1] & 0x1F)) / 3);
+    }
+    else
+    {
+        colorTable[2] = ((((colorTable[0] >> 11) + (colorTable[1] >> 11)) / 2) << 11) |
+                        (((((colorTable[0] >> 5) & 0x3F) + ((colorTable[1] >> 5) & 0x3F)) / 2) << 5) |
+                        (((colorTable[0] & 0x1F) + (colorTable[1] & 0x1F)) / 2);
+        colorTable[3] = 0;
+    }
+
+    switch (targetFormat)
+    {
+    case GL_UNSIGNED_SHORT_4_4_4_4:
+        colorTable[0] = (colorTable[0] & 0xF000) | ((colorTable[0] << 1) & 0x0F00) | ((colorTable[0] << 3) & 0x00F0);
+        colorTable[1] = (colorTable[1] & 0xF000) | ((colorTable[1] << 1) & 0x0F00) | ((colorTable[1] << 3) & 0x00F0);
+        colorTable[2] = (colorTable[2] & 0xF000) | ((colorTable[2] << 1) & 0x0F00) | ((colorTable[2] << 3) & 0x00F0);
+        colorTable[3] = (colorTable[3] & 0xF000) | ((colorTable[3] << 1) & 0x0F00) | ((colorTable[3] << 3) & 0x00F0);
+
+        OrBlockToPixels(dxtBlock, pixels, pitch, colorTable);
+        return;
+
+    case GL_UNSIGNED_SHORT_5_5_5_1:
+        colorTable[0] = (colorTable[0] & 0xFFC0) | ((colorTable[0] << 1) & 0x3E) | 1;
+        colorTable[1] = (colorTable[1] & 0xFFC0) | ((colorTable[1] << 1) & 0x3E) | 1;
+        colorTable[2] = (colorTable[2] & 0xFFC0) | ((colorTable[2] << 1) & 0x3E) | 1;
+        if (isTransparentBlock)
+            colorTable[3] = colorTable[2] & ~1;
+        else
+            colorTable[3] = (colorTable[3] & 0xFFC0) | ((colorTable[3] << 1) & 0x3E) | 1;
+        break;
+    }"""
+if dxt16_new not in s:
+    assert dxt16_old in s, "dxtSwizzler_DecodeDXTColorBlock not found!"
+    s = s.replace(dxt16_old, dxt16_new, 1)
+
+dxt32_old = """    colorTable[0] = From16To32(dxtBlock[1] * 256 + dxtBlock[0]);
+    colorTable[1] = From16To32(dxtBlock[3] * 256 + dxtBlock[2]);
+
+    if (!doColorCompare || (dxtBlock[1] * 256 + dxtBlock[0]) >= (dxtBlock[3] * 256 + dxtBlock[2]))
+    {
+        colorTable[2] = (((2 * (colorTable[0] & 0xFF) + (colorTable[1] & 0xFF)) / 3) << 0) |
+                        (((2 * ((colorTable[0] >> 8) & 0xFF) + ((colorTable[1] >> 8) & 0xFF)) / 3) << 8) |
+                        (((2 * ((colorTable[0] >> 16) & 0xFF) + ((colorTable[1] >> 16) & 0xFF)) / 3) << 16);
+
+        colorTable[3] = (((2 * (colorTable[1] & 0xFF) + (colorTable[0] & 0xFF)) / 3) << 0) |
+                        (((2 * ((colorTable[1] >> 8) & 0xFF) + ((colorTable[0] >> 8) & 0xFF)) / 3) << 8) |
+                        (((2 * ((colorTable[1] >> 16) & 0xFF) + ((colorTable[0] >> 16) & 0xFF)) / 3) << 16);
+    }
+    else
+    {
+        colorTable[2] = ((((colorTable[0] & 0xFF) + (colorTable[1] & 0xFF)) / 2) << 0) |
+                        (((((colorTable[0] >> 8) & 0xFF) + ((colorTable[1] >> 8) & 0xFF)) / 2) << 8) |
+                        (((((colorTable[0] >> 16) & 0xFF) + ((colorTable[1] >> 16) & 0xFF)) / 2) << 16);
+        colorTable[3] = 0;
+    }
+
+    if (!doColorCompare)
+    {
+        OrBlockToPixels(dxtBlock, pixels, pitch, colorTable);
+    }
+    else
+    {
+        const u4 alphaConst = 0xFF000000;
+
+        if (colorTable[3] == 0)
+        {
+            if (!hasAlpha)
+                colorTable[3] = colorTable[2] | alphaConst;
+            else
+                colorTable[3] = colorTable[2];
+        }
+        else
+            colorTable[3] = colorTable[3] | alphaConst;"""
+dxt32_new = """    const u2 rawColor0 = dxtBlock[1] * 256 + dxtBlock[0];
+    const u2 rawColor1 = dxtBlock[3] * 256 + dxtBlock[2];
+    const bool isTransparentBlock = doColorCompare && (rawColor0 <= rawColor1);
+
+    colorTable[0] = From16To32(rawColor0);
+    colorTable[1] = From16To32(rawColor1);
+
+    if (!isTransparentBlock)
+    {
+        colorTable[2] = (((2 * (colorTable[0] & 0xFF) + (colorTable[1] & 0xFF)) / 3) << 0) |
+                        (((2 * ((colorTable[0] >> 8) & 0xFF) + ((colorTable[1] >> 8) & 0xFF)) / 3) << 8) |
+                        (((2 * ((colorTable[0] >> 16) & 0xFF) + ((colorTable[1] >> 16) & 0xFF)) / 3) << 16);
+
+        colorTable[3] = (((2 * (colorTable[1] & 0xFF) + (colorTable[0] & 0xFF)) / 3) << 0) |
+                        (((2 * ((colorTable[1] >> 8) & 0xFF) + ((colorTable[0] >> 8) & 0xFF)) / 3) << 8) |
+                        (((2 * ((colorTable[1] >> 16) & 0xFF) + ((colorTable[0] >> 16) & 0xFF)) / 3) << 16);
+    }
+    else
+    {
+        colorTable[2] = ((((colorTable[0] & 0xFF) + (colorTable[1] & 0xFF)) / 2) << 0) |
+                        (((((colorTable[0] >> 8) & 0xFF) + ((colorTable[1] >> 8) & 0xFF)) / 2) << 8) |
+                        (((((colorTable[0] >> 16) & 0xFF) + ((colorTable[1] >> 16) & 0xFF)) / 2) << 16);
+        colorTable[3] = 0;
+    }
+
+    if (!doColorCompare)
+    {
+        OrBlockToPixels(dxtBlock, pixels, pitch, colorTable);
+    }
+    else
+    {
+        const u4 alphaConst = 0xFF000000;
+
+        if (isTransparentBlock)
+        {
+            if (!hasAlpha)
+                colorTable[3] = colorTable[2] | alphaConst;
+            else
+                colorTable[3] = colorTable[2];
+        }
+        else
+            colorTable[3] = colorTable[3] | alphaConst;"""
+if dxt32_new not in s:
+    assert dxt32_old in s, "dxtSwizzler_DecodeDXTColorBlock8888 not found!"
+    s = s.replace(dxt32_old, dxt32_new, 1)
+
+dxt_unc_old = """        case STF_UNC:
+            switch (internalformat)
+            {
+            case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+                format = TF_RGBA_4444;
+                break;
+            case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+                format = TF_RGBA_4444;
+                break;
+            }
+            break;"""
+dxt_unc_new = """        case STF_UNC:
+            switch (internalformat)
+            {
+            case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+                format = TF_RGBA_5551;
+                break;
+            case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+                format = TF_RGBA_4444;
+                break;
+            case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+                format = TF_RGBA_4444;
+                break;
+            }
+            break;"""
+if dxt_unc_new not in s:
+    assert dxt_unc_old in s, "DXTTextureSwizzler STF_UNC switch not found!"
+    s = s.replace(dxt_unc_old, dxt_unc_new, 1)
 open(p, "w").write(s)
 
 # Optional dev-only Cheat / Test UI (--cheat-ui, OFF by default so public builds stay clean)

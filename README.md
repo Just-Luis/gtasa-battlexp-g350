@@ -1,10 +1,18 @@
-# GTA: San Andreas (PC Port) for BattleXP G350 / dArkOSen — v1.3 (SilentPatchSA Fixes & Visual Restorations)
+# GTA: San Andreas (PC Port) for BattleXP G350 / dArkOSen — v1.3.1 (Map-Edge Crash & DXT1A Texture Fixes)
 
 Native 64-bit ARM (`aarch64`) Linux build of [Almamu/gtasa-pc-matching](https://github.com/Almamu/gtasa-pc-matching) tuned for stock-clocked **BattleXP G350** (RK3326 quad-core Cortex-A35 @ 1296 MHz / Mali-G31 MP2 @ 520 MHz, 1 GB unified RAM) on **dArkOSen** (Debian Trixie, `glibc >= 2.34`).
 
 > **Legal Notice:** No copyrighted Rockstar Games assets are included. You must supply your own copy of **Grand Theft Auto: San Andreas 1.0 (PC)**. The bundled `.bin` files in `ports/gtasa/shaders/` are compiled OpenGL ES shader binaries generated from GPL-3.0 RWMBR shader templates (and safely recompile automatically if run on a different GPU/driver).
 
-## What's New in v1.3
+## What's New in v1.3.1
+- **Map-Edge Car Crash Fix (`S29`):**
+  - Bounds-checks `CTheZones::ZonesVisited[10][10]` in `GetCurrentZoneLockedOrUnlocked()` and `SetCurrentZoneAsUnlocked()` (`zones.cpp`), preventing out-of-bounds writes past `[-3000, 3000)` from corrupting `Fx_c::AddDebris::debrisId` and crashing on the next vehicle impact.
+  - Adds a defensive `debrisId &= 3;` guard in `Fx_c::AddDebris()` (`fx.cpp`).
+- **DXT1A Texture Decoding Fix (`S30`):**
+  - Fixes software DXT1A (`GL_UNSIGNED_SHORT_5_5_5_1`) decompression in RWMBR's `DXTTextureSwizzler.cpp` so opaque DXT1A blocks are properly converted from RGB565 to RGBA5551 and `color0 <= color1` transparent blocks are handled per the S3TC spec.
+  - Fixes garbled/yellow textures on open-roof car interiors (`Blade`, `Savanna`, `Tornado`, `Broadway`) and broken bicycle wheels (`BMX`, `Mountain Bike`) on Mali-G31.
+
+## Included from v1.3
 - **SilentPatchSA Stability, Crash & Performance Fixes (`S1`–`S8`):**
   - Zero-initializes `CCollisionData` flags/shadow pointers in `CColModel::AllocateData` and initializes Skimmer wheel locals in `LoadVehicleObject`.
   - Two-pass `CObject::TryToFreeUpTempObjects` fixing vending-machine object-pool crashes, and deferred moving-list deletion in `CPed::DropEntityThatThisPedIsHolding` fixing gang-recruitment use-after-free crashes.
@@ -23,8 +31,8 @@ Native 64-bit ARM (`aarch64`) Linux build of [Almamu/gtasa-pc-matching](https://
 - **All v1.2 optimizations preserved:** PGO + ThinLTO (`-mcpu=cortex-a35`), persistent Mali-G31 shader cache with 143 pre-warmed `.bin` shaders, `64 MB` streaming budget, Mali `r13p0` `es2TexPool = 0` crash fix, lock-free SPSC `RenderQueue` (`4 MB`), `GTASA_PORT_NO_GAMMA=1` direct swap + `glInvalidateFramebuffer`, OpenAL Soft `alsoft.conf` + `GTASA_PORT_EAX=0`, `480×360` & `512×384` modes, Low-FX volumetric cloud skip, PS2 Classic `controls.ini`, debounced `Start → ESC`, `Select + Start` / `FN + X` clean quit, and `SDL_INIT_HAPTIC` rumble. *(Clean user build — no debug/cheat HUD overlays included.)*
 
 ## Quick Install / Upgrade
-- **Fresh install:** Extract **`gtasa-battlexp-g350-darkosen-v1.3.zip`** so `ports/` merges onto your SD card (`/roms/ports/` or `/roms2/ports/`), then copy `anim/`, `audio/`, `data/`, `models/`, and `text/` from your own **GTA:SA 1.0 (PC)** install into `ports/gtasa/data/`.
-- **Upgrading from v1.2:** Replace `ports/gtasa/gta_sa` and `ports/gtasa/gta_sa.symbols.txt` from the zip (your saves in `userdata/`, shader cache in `shaders/`, `controls.ini`, and game files in `data/` stay untouched).
+- **Fresh install:** Extract **`gtasa-battlexp-g350-darkosen-v1.3.1.zip`** so `ports/` merges onto your SD card (`/roms/ports/` or `/roms2/ports/`), then copy `anim/`, `audio/`, `data/`, `models/`, `text/`, and `stream.ini` from your own **GTA:SA 1.0 (PC)** install into `ports/gtasa/data/`.
+- **Upgrading from v1.2 / v1.3:** Replace `ports/gtasa/gta_sa` and `ports/gtasa/gta_sa.symbols.txt` from the zip (your saves in `userdata/`, shader cache in `shaders/`, `controls.ini`, and game files in `data/` stay untouched).
 - **Upgrading from v1.1:** Replace `ports/Grand Theft Auto - San Andreas.sh`, `ports/gtasa/gta_sa`, `ports/gtasa/gta_sa.symbols.txt`, and copy `ports/gtasa/alsoft.conf` and `ports/gtasa/shaders/` from the zip.
 
 ## Recommended In-Game Settings (Stock Clocks)
