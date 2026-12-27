@@ -30,6 +30,8 @@ fi
 echo "GTA:SA PC Port for BattleXP G350, $(date)"
 echo "kernel: $(uname -sr)"
 echo "mem:    $(grep MemAvailable /proc/meminfo | tr -s ' ')"
+echo "cpu:    $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo n/a) ($(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null || echo n/a) kHz)"
+echo "gpu:    $(cat /sys/class/devfreq/*.gpu/governor 2>/dev/null | head -n1 || echo n/a) ($(cat /sys/class/devfreq/*.gpu/cur_freq 2>/dev/null | head -n1 || echo n/a) Hz)"
 echo "padcfg: ${SDL_GAMECONTROLLERCONFIG:-<none>}"
 
 chmod +x "$GAMEDIR/gta_sa"
