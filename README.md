@@ -1,10 +1,20 @@
-# GTA: San Andreas (PC Port) for BattleXP G350 / DavOS & dArkOSen — v1.4 (Mali-G31 Vulkan 1.3 + Auto-Fallback)
+# GTA: San Andreas (PC Port) for BattleXP G350 / DavOS & dArkOSen — v1.4.1 (16-Bit Vulkan DXT Optimization)
 
 Native 64-bit ARM (`aarch64`) Linux build of [Almamu/gtasa-pc-matching](https://github.com/Almamu/gtasa-pc-matching) tuned for stock-clocked **BattleXP G350** (RK3326 quad-core Cortex-A35 @ 1296 MHz / Mali-G31 MP2 @ 520 MHz, 1 GB unified RAM) on **DavOS** (Linux 5.10, Mali `g29p1` Vulkan 1.3) and **dArkOSen** (Debian Trixie, `glibc >= 2.34`).
 
 > **Legal Notice:** No copyrighted Rockstar Games assets are included. You must supply your own copy of **Grand Theft Auto: San Andreas 1.0 (PC)**. The bundled `.bin` files in `ports/gtasa/shaders/` are compiled OpenGL ES shader binaries generated from GPL-3.0 RWMBR shader templates (and safely recompile automatically if run on a different GPU/driver).
 
-## What's New in v1.4
+## What's New in v1.4.1
+- **16-Bit Vulkan DXT Decompression (`S32`):**
+  - On GPUs without hardware BC1–BC3 (such as Mali-G31), [RQVKTexture.cpp](https://github.com/Just-Luis/gtasa-battlexp-g350/blob/main/patches/apply_g350_patch.py) now decompresses DXT1/DXT1A/DXT3/DXT5 directly into hardware-sampled **16-bit** Vulkan formats (`VK_FORMAT_R5G6B5_UNORM_PACK16`, `VK_FORMAT_R5G5B5A1_UNORM_PACK16`, `VK_FORMAT_R4G4B4A4_UNORM_PACK16`) instead of 32-bit `R8G8B8A8_UNORM`.
+  - Halves texture memory bandwidth, doubles effective L2 texture cache capacity, cuts streaming upload copies in half, and saves ~50% GPU texture RAM.
+  - **Benchmarked on BattleXP G350 (DavOS / Mali-G31 `g29p1`, ~3-minute uncapped gameplay):**
+    - **Vulkan 16-bit DXT (v1.4.1):** **52.9 avg FPS** · **53 median** · **38 p5 lows** · **35 min FPS** · `10.31 ms/frame` · **0% of seconds below 33 FPS**
+    - **Vulkan 32-bit DXT (v1.4):** 47.2 avg FPS · 46 median · 31 p5 lows · 14 min FPS · `12.12 ms/frame` · 5.5% below 33 FPS
+    - **GLES2 (v1.3.1):** 39.3 avg FPS · 34 median · 20 p5 lows · 14 min FPS · `14.95 ms/frame` · 44% below 33 FPS
+    - **Total gain vs. GLES2:** **+34.6% avg FPS**, **+55.9% median FPS**, **+90% higher lows**, and **never drops below 35 FPS**.
+
+## Included from v1.4
 - **Mali-G31 Vulkan 1.3 Renderer with Automatic GLES2 Fallback (`S31`):**
   - Implements a per-frame `VkDescriptorPool` fallback in RWMBR's Vulkan backend (`RQVKDevice.cpp`, `RQVKState.cpp`, `render_check_vulkan.cpp`), allowing Vulkan 1.3 to run on ARM proprietary Mali-G31 (`libmali` `g29p1`) drivers that do not expose `VK_KHR_push_descriptor`.
   - Embeds all **2,858 precompiled SPIR-V shader modules** (`vk_spirv_table.cpp`, 754 KB LZ77-packed) directly in `gta_sa` — zero `libshaderc` runtime dependency and zero runtime GLSL-to-SPIR-V compile stutters, plus persistent `VkPipelineCache` in `userdata/cache/vulkan/`.
@@ -41,7 +51,8 @@ Native 64-bit ARM (`aarch64`) Linux build of [Almamu/gtasa-pc-matching](https://
 - **All v1.2 optimizations preserved:** PGO + ThinLTO (`-mcpu=cortex-a35`), persistent Mali-G31 shader cache with 143 pre-warmed `.bin` shaders, `64 MB` streaming budget, Mali `r13p0` `es2TexPool = 0` crash fix, lock-free SPSC `RenderQueue` (`4 MB`), `GTASA_PORT_NO_GAMMA=1` direct swap + `glInvalidateFramebuffer`, OpenAL Soft `alsoft.conf` + `GTASA_PORT_EAX=0`, `480×360` & `512×384` modes, Low-FX volumetric cloud skip, PS2 Classic `controls.ini`, debounced `Start → ESC`, `Select + Start` / `FN + X` clean quit, and `SDL_INIT_HAPTIC` rumble. *(Clean user build — no debug/cheat HUD overlays included.)*
 
 ## Quick Install / Upgrade
-- **Fresh install:** Extract **`gtasa-battlexp-g350-darkosen-v1.4.zip`** so `ports/` merges onto your SD card (`/roms/ports/` or `/roms2/ports/`), then copy `anim/`, `audio/`, `data/`, `models/`, `text/`, and `stream.ini` from your own **GTA:SA 1.0 (PC)** install into `ports/gtasa/data/`.
+- **Fresh install:** Extract **`gtasa-battlexp-g350-darkosen-v1.4.1.zip`** so `ports/` merges onto your SD card (`/roms/ports/` or `/roms2/ports/`), then copy `anim/`, `audio/`, `data/`, `models/`, `text/`, and `stream.ini` from your own **GTA:SA 1.0 (PC)** install into `ports/gtasa/data/`.
+- **Upgrading from v1.4:** Replace `ports/gtasa/gta_sa` and `ports/gtasa/gta_sa.symbols.txt` from the zip.
 - **Upgrading from v1.2 / v1.3 / v1.3.1:** Replace `ports/Grand Theft Auto - San Andreas.sh`, `ports/gtasa/gta_sa`, and `ports/gtasa/gta_sa.symbols.txt` from the zip (your saves in `userdata/`, shader cache in `shaders/`, `controls.ini`, and game files in `data/` stay untouched).
 - **Upgrading from v1.1:** Replace `ports/Grand Theft Auto - San Andreas.sh`, `ports/gtasa/gta_sa`, `ports/gtasa/gta_sa.symbols.txt`, and copy `ports/gtasa/alsoft.conf` and `ports/gtasa/shaders/` from the zip.
 

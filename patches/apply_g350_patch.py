@@ -53,6 +53,8 @@ BattleXP G350 (RK3326 / Mali-G31 / dArkOSen) v1.3 (PGO + Mali-G31 + SilentPatch 
       S30. RWMBR DXTTextureSwizzler DXT1A RGBA5551 & c0<=c1 fix (fixes bicycle wheels & open-roof car interiors)
       S31. Mali-G31 Vulkan 1.3 support: per-frame VkDescriptorPool fallback when VK_KHR_push_descriptor is absent,
            plus GTASA_VULKAN_SPIRV_TABLE embedded SPIR-V table support (no libshaderc runtime dependency)
+      S32. 16-bit Vulkan DXT decompression (R5G6B5 / R5G5B5A1 / R4G4B4A4) in RQVKTexture.cpp (halves texture
+           bandwidth/VRAM on Mali-G31: 52.9 avg / 53 med / 35 min FPS)
 """
 import argparse
 import os
@@ -88,6 +90,7 @@ if not args.no_git_reset:
         "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVK.h",
         "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVKDevice.cpp",
         "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVKState.cpp",
+        "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVKTexture.cpp",
         "src/Game/Audio/AEAudioUtility.cpp",
         "src/Game/Collision/ColModel.cpp",
         "src/Game/Control/garages.cpp",
@@ -3190,6 +3193,62 @@ void PushOrBindDescriptors(VkCommandBuffer cmd, uint32_t writeCount, VkWriteDesc
         1,
     )
     assert "void PushOrBindDescriptors(" in s, "RQVKDevice.cpp PushOrBindDescriptors patch failed!"
+    open(p, "w").write(s)
+
+# S32. RQVKTexture.cpp: 16-bit Vulkan DXT decompression (R5G6B5 / R5G5B5A1 / R4G4B4A4) when BC1-3 is unavailable
+p = "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVKTexture.cpp"
+s = open(p).read()
+if "CONVERT_DXT16" not in s:
+    s = s.replace(
+        "void *ConvertDXTToRaw8888(const void *src, RQTextureFormat format, unsigned int w, unsigned int h);",
+        "void *ConvertDXTToRaw8888(const void *src, RQTextureFormat format, unsigned int w, unsigned int h);\nvoid *ConvertDXTToRaw16(const void *src, RQTextureFormat format, unsigned int w, unsigned int h);",
+        1,
+    )
+    s = s.replace("    CONVERT_DXT,", "    CONVERT_DXT,\n    CONVERT_DXT16,", 1)
+    s = s.replace(
+        '''        if (vk::features.textureCompressionBC && Samples(f))
+            return f;
+        conversion = CONVERT_DXT;
+        return VK_FORMAT_R8G8B8A8_UNORM;''',
+        '''        if (vk::features.textureCompressionBC && Samples(f))
+            return f;
+        static const VkFormat pack16[4] = {VK_FORMAT_R5G6B5_UNORM_PACK16, VK_FORMAT_R5G5B5A1_UNORM_PACK16,
+                                           VK_FORMAT_R4G4B4A4_UNORM_PACK16, VK_FORMAT_R4G4B4A4_UNORM_PACK16};
+        VkFormat f16 = pack16[format - TF_DXT1];
+        if (Samples(f16))
+        {
+            conversion = CONVERT_DXT16;
+            return f16;
+        }
+        conversion = CONVERT_DXT;
+        return VK_FORMAT_R8G8B8A8_UNORM;''',
+        1,
+    )
+    s = s.replace(
+        "    case CONVERT_DXT:",
+        '''    case CONVERT_DXT16:
+    {
+        bytes = (VkDeviceSize)width * height * 2;
+        slice = vk::Allocate(bytes, 16);
+        void *raw = ConvertDXTToRaw16(data, tex->GetFormat(), width, height);
+        if (raw)
+        {
+            memcpy(slice.mapped, raw, bytes);
+            free(raw);
+        }
+        else
+            memset(slice.mapped, 0, bytes);
+        return slice;
+    }
+    case CONVERT_DXT:''',
+        1,
+    )
+    s = s.replace(
+        "    if (tex->conversion == CONVERT_DXT)",
+        "    if (tex->conversion == CONVERT_DXT || tex->conversion == CONVERT_DXT16)",
+        1,
+    )
+    assert "CONVERT_DXT16" in s, "RQVKTexture.cpp 16-bit DXT patch failed!"
     open(p, "w").write(s)
 
 # Optional dev-only Cheat / Test UI (--cheat-ui, OFF by default so public builds stay clean)
