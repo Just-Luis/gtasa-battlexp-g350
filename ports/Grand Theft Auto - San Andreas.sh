@@ -1,5 +1,5 @@
 #!/bin/bash
-# Grand Theft Auto: San Andreas (PC Port) for dArkOSen (BattleXP G350 / RK3326, Mali-G31)
+# Grand Theft Auto: San Andreas (PC Port) for BattleXP G350 (DavOS / dArkOSen, RK3326 / Mali-G31)
 # Put this script in /roms/ports/ (or /roms2/ports/) next to the gtasa/ folder.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)" || exit 1
@@ -16,7 +16,6 @@ export ALSOFT_CONF="$GAMEDIR/alsoft.conf"
 export GTASA_PORT_EAX=0
 export GTASA_PORT_NO_GAMMA=1
 export GTASA_PORT_SELECT=skip
-export GTASA_RENDERER=gles2
 export GTASA_PORT_NO_MESSAGE_BOX=1
 export GTASA_USER_DIR="$GAMEDIR/userdata"
 export GTASA_SHADER_CACHE_DIR="$GAMEDIR/shaders"
@@ -28,13 +27,25 @@ if [ -f "$GAMEDIR/sdl_mapping.py" ] && command -v python3 > /dev/null; then
 	[ -n "$MAPPED" ] && export SDL_GAMECONTROLLERCONFIG="$MAPPED"
 fi
 
-echo "GTA:SA PC Port for dArkOSen, $(date)"
+echo "GTA:SA PC Port for BattleXP G350, $(date)"
 echo "kernel: $(uname -sr)"
 echo "mem:    $(grep MemAvailable /proc/meminfo | tr -s ' ')"
 echo "padcfg: ${SDL_GAMECONTROLLERCONFIG:-<none>}"
 
 chmod +x "$GAMEDIR/gta_sa"
-"$GAMEDIR/gta_sa" --data "$GAMEDIR/data"
-status=$?
+if [ -z "${GTASA_RENDERER:-}" ]; then
+	export GTASA_RENDERER=vulkan
+	"$GAMEDIR/gta_sa" --data "$GAMEDIR/data"
+	status=$?
+	if [ "$status" -ne 0 ] && grep -q "renderer: Vulkan can't start" "$GAMEDIR/log.txt" 2>/dev/null; then
+		echo "Vulkan unavailable on this driver; falling back to GLES2..."
+		export GTASA_RENDERER=gles2
+		"$GAMEDIR/gta_sa" --data "$GAMEDIR/data"
+		status=$?
+	fi
+else
+	"$GAMEDIR/gta_sa" --data "$GAMEDIR/data"
+	status=$?
+fi
 echo "exit status $status"
 exit "$status"

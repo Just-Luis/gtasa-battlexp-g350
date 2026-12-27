@@ -51,6 +51,8 @@ BattleXP G350 (RK3326 / Mali-G31 / dArkOSen) v1.3 (PGO + Mali-G31 + SilentPatch 
            (excluding maverick/skimmer), and directional lighting on flying car parts
       S29. CTheZones::ZonesVisited out-of-bounds fix (zones.cpp) + Fx_c::AddDebris debrisId mask (fx.cpp)
       S30. RWMBR DXTTextureSwizzler DXT1A RGBA5551 & c0<=c1 fix (fixes bicycle wheels & open-roof car interiors)
+      S31. Mali-G31 Vulkan 1.3 support: per-frame VkDescriptorPool fallback when VK_KHR_push_descriptor is absent,
+           plus GTASA_VULKAN_SPIRV_TABLE embedded SPIR-V table support (no libshaderc runtime dependency)
 """
 import argparse
 import os
@@ -76,12 +78,16 @@ if not args.no_git_reset:
         "port/linux/platform/window_null.cpp",
         "port/linux/platform/window_sdl2.cpp",
         "port/linux/platform/osw_linux.cpp",
+        "port/linux/platform/render_check_vulkan.cpp",
         "port/linux/renderer/glue/rwmbr_gl.cpp",
         "port/linux/renderer/RWMBR/SDK/driver/mbr/DXTTextureSwizzler.cpp",
         "port/linux/renderer/RWMBR/SDK/rq/RenderQueue.h",
         "port/linux/renderer/RWMBR/SDK/rq/RenderQueue.cpp",
         "port/linux/renderer/RWMBR/SDK/rq/es2/RQES2Shader.cpp",
         "port/linux/renderer/RWMBR/SDK/rq/es2/RQES2Texture.cpp",
+        "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVK.h",
+        "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVKDevice.cpp",
+        "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVKState.cpp",
         "src/Game/Audio/AEAudioUtility.cpp",
         "src/Game/Collision/ColModel.cpp",
         "src/Game/Control/garages.cpp",
@@ -2872,6 +2878,319 @@ if dxt_unc_new not in s:
     assert dxt_unc_old in s, "DXTTextureSwizzler STF_UNC switch not found!"
     s = s.replace(dxt_unc_old, dxt_unc_new, 1)
 open(p, "w").write(s)
+
+# S31. Mali-G31 Vulkan 1.3 support: per-frame VkDescriptorPool fallback (no VK_KHR_push_descriptor required)
+#      + GTASA_VULKAN_SPIRV_TABLE embedded SPIR-V table support in CMakeLists.txt (no libshaderc dependency)
+p = "port/linux/CMakeLists.txt"
+s = open(p).read()
+vk_chk_old = '''if(GLESV2_FOUND AND NOT GTASA_PORT_VULKAN STREQUAL "off")
+  pkg_check_modules(VULKAN IMPORTED_TARGET vulkan)
+  pkg_check_modules(SHADERC IMPORTED_TARGET shaderc)
+  if(NOT VULKAN_FOUND OR NOT SHADERC_FOUND)
+    set(VULKAN_FOUND OFF)
+  endif()
+endif()'''
+vk_chk_new = '''set(GTASA_VULKAN_SPIRV_TABLE "" CACHE FILEPATH "Precompiled Vulkan SPIR-V table (no shaderc needed)")
+if(GLESV2_FOUND AND NOT GTASA_PORT_VULKAN STREQUAL "off")
+  pkg_check_modules(VULKAN IMPORTED_TARGET vulkan)
+  if(GTASA_VULKAN_SPIRV_TABLE AND EXISTS "${GTASA_VULKAN_SPIRV_TABLE}")
+    set(SHADERC_FOUND OFF)
+  else()
+    pkg_check_modules(SHADERC IMPORTED_TARGET shaderc)
+    if(NOT VULKAN_FOUND OR NOT SHADERC_FOUND)
+      set(VULKAN_FOUND OFF)
+    endif()
+  endif()
+endif()'''
+if vk_chk_new not in s:
+    assert vk_chk_old in s, "CMakeLists.txt VULKAN check block not found!"
+    s = s.replace(vk_chk_old, vk_chk_new, 1)
+
+vk_src_old = "  file(GLOB RQ_VULKAN_SOURCES ${RQ_DIR}/vulkan/*.cpp)"
+vk_src_new = '''  file(GLOB RQ_VULKAN_SOURCES ${RQ_DIR}/vulkan/*.cpp)
+  if(GTASA_VULKAN_SPIRV_TABLE AND EXISTS "${GTASA_VULKAN_SPIRV_TABLE}")
+    list(APPEND RQ_VULKAN_SOURCES "${GTASA_VULKAN_SPIRV_TABLE}")
+  endif()'''
+if vk_src_new not in s:
+    assert vk_src_old in s, "CMakeLists.txt RQ_VULKAN_SOURCES not found!"
+    s = s.replace(vk_src_old, vk_src_new, 1)
+
+vk_link1_old = '''    if(vulkan_window)
+      target_link_libraries(gtasa_rq_${name} PRIVATE PkgConfig::VULKAN PkgConfig::SHADERC)
+    endif()'''
+vk_link1_new = '''    if(vulkan_window)
+      target_link_libraries(gtasa_rq_${name} PRIVATE PkgConfig::VULKAN)
+      if(SHADERC_FOUND)
+        target_link_libraries(gtasa_rq_${name} PRIVATE PkgConfig::SHADERC)
+      elseif(GTASA_VULKAN_SPIRV_TABLE)
+        target_compile_definitions(gtasa_rq_${name} PRIVATE GTASA_VULKAN_SPIRV_TABLE=1)
+      endif()
+    endif()'''
+if vk_link1_new not in s:
+    assert vk_link1_old in s, "CMakeLists.txt gtasa_rq vulkan link block not found!"
+    s = s.replace(vk_link1_old, vk_link1_new, 1)
+
+vk_link2_old = '''if(VULKAN_FOUND)
+  target_link_libraries(gta_sa PRIVATE PkgConfig::VULKAN PkgConfig::SHADERC)
+endif()'''
+vk_link2_new = '''if(VULKAN_FOUND)
+  target_link_libraries(gta_sa PRIVATE PkgConfig::VULKAN)
+  if(SHADERC_FOUND)
+    target_link_libraries(gta_sa PRIVATE PkgConfig::SHADERC)
+  endif()
+endif()'''
+if vk_link2_new not in s:
+    assert vk_link2_old in s, "CMakeLists.txt gta_sa vulkan link block not found!"
+    s = s.replace(vk_link2_old, vk_link2_new, 1)
+open(p, "w").write(s)
+
+p = "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVK.h"
+s = open(p).read()
+rqvkh_old = "extern PFN_vkCmdPushDescriptorSetKHR cmdPushDescriptorSet;"
+rqvkh_new = "extern PFN_vkCmdPushDescriptorSetKHR cmdPushDescriptorSet;\nvoid PushOrBindDescriptors(VkCommandBuffer cmd, uint32_t writeCount, VkWriteDescriptorSet *writes);"
+if rqvkh_new not in s:
+    assert rqvkh_old in s, "RQVK.h cmdPushDescriptorSet not found!"
+    s = s.replace(rqvkh_old, rqvkh_new, 1)
+open(p, "w").write(s)
+
+p = "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVKState.cpp"
+s = open(p).read()
+rqvks_old = "    if (numWrites)\n        cmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, numWrites, writes);"
+rqvks_new = "    if (numWrites)\n        PushOrBindDescriptors(cmd, numWrites, writes);"
+if rqvks_new not in s:
+    assert rqvks_old in s, "RQVKState.cpp cmdPushDescriptorSet not found!"
+    s = s.replace(rqvks_old, rqvks_new, 1)
+open(p, "w").write(s)
+
+p = "port/linux/platform/render_check_vulkan.cpp"
+s = open(p).read()
+rcvk1_old = '''            if (physical || (wanted && (uint32_t)atoi(wanted) != i) || candidate.apiVersion < VK_API_VERSION_1_3 ||
+                !HasExtension(devices[i], VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME))
+                continue;'''
+rcvk1_new = '''            if (physical || (wanted && (uint32_t)atoi(wanted) != i) || candidate.apiVersion < VK_API_VERSION_1_3)
+                continue;'''
+if rcvk1_new not in s:
+    assert rcvk1_old in s, "render_check_vulkan.cpp push_descriptor check not found!"
+    s = s.replace(rcvk1_old, rcvk1_new, 1)
+rcvk2_old = '''        const char *deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
+        VkDeviceCreateInfo deviceInfo = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+        deviceInfo.pNext = &features13;
+        deviceInfo.queueCreateInfoCount = 1;
+        deviceInfo.pQueueCreateInfos = &queueInfo;
+        deviceInfo.enabledExtensionCount = 2;'''
+rcvk2_new = '''        const char *deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        VkDeviceCreateInfo deviceInfo = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+        deviceInfo.pNext = &features13;
+        deviceInfo.queueCreateInfoCount = 1;
+        deviceInfo.pQueueCreateInfos = &queueInfo;
+        deviceInfo.enabledExtensionCount = 1;'''
+if rcvk2_new not in s:
+    assert rcvk2_old in s, "render_check_vulkan.cpp deviceExtensions not found!"
+    s = s.replace(rcvk2_old, rcvk2_new, 1)
+open(p, "w").write(s)
+
+p = "port/linux/renderer/RWMBR/SDK/rq/vulkan/RQVKDevice.cpp"
+s = open(p).read()
+if "void PushOrBindDescriptors(" not in s:
+    s = s.replace(
+        "    std::vector<DeferredBase *> deletes;\n    bool submitted;\n};",
+        "    std::vector<DeferredBase *> deletes;\n    std::vector<VkDescriptorPool> descPools;\n    size_t descPoolIndex;\n    bool submitted;\n};",
+        1,
+    )
+    s = s.replace(
+        "void BeginFrame()\n{\n    Frame &frame = frames[frameIndex];\n    if (frame.submitted)\n    {\n        PortWaitNote(\"the GPU: a frame's fence (vkWaitForFences)\");\n        Check(vkWaitForFences(device, 1, &frame.fence, VK_TRUE, UINT64_MAX), \"vkWaitForFences\");\n        PortWaitNote(NULL);\n        Check(vkResetFences(device, 1, &frame.fence), \"vkResetFences\");\n        frame.submitted = false;\n    }\n    RunDeletes(frame);",
+        """void ResetDescriptorPools(Frame &frame)
+{
+    for (size_t i = 0; i < frame.descPools.size(); i++)
+        Check(vkResetDescriptorPool(device, frame.descPools[i], 0), "vkResetDescriptorPool");
+    frame.descPoolIndex = 0;
+}
+
+VkDescriptorPool MakeDescriptorPool()
+{
+    const uint32_t maxSets = 4096;
+    VkDescriptorPoolSize sizes[2] = {};
+    sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    sizes[0].descriptorCount = maxSets;
+    sizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    sizes[1].descriptorCount = maxSets * 3;
+    VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    info.maxSets = maxSets;
+    info.poolSizeCount = 2;
+    info.pPoolSizes = sizes;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    Check(vkCreateDescriptorPool(device, &info, NULL, &pool), "vkCreateDescriptorPool");
+    return pool;
+}
+
+void BeginFrame()
+{
+    Frame &frame = frames[frameIndex];
+    if (frame.submitted)
+    {
+        PortWaitNote("the GPU: a frame's fence (vkWaitForFences)");
+        Check(vkWaitForFences(device, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        PortWaitNote(NULL);
+        Check(vkResetFences(device, 1, &frame.fence), "vkResetFences");
+        frame.submitted = false;
+    }
+    RunDeletes(frame);
+    ResetDescriptorPools(frame);""",
+        1,
+    )
+    s = s.replace(
+        "        cmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 2, writes);",
+        "        PushOrBindDescriptors(cmd, 2, writes);",
+        1,
+    )
+    s = s.replace(
+        "}  // namespace\n",
+        """}  // namespace
+
+void PushOrBindDescriptors(VkCommandBuffer cmd, uint32_t writeCount, VkWriteDescriptorSet *writes)
+{
+    if (!writeCount)
+        return;
+    if (cmdPushDescriptorSet)
+    {
+        cmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, writeCount, writes);
+        return;
+    }
+    Frame &frame = frames[frameIndex];
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    for (;;)
+    {
+        if (frame.descPoolIndex >= frame.descPools.size())
+            frame.descPools.push_back(MakeDescriptorPool());
+        VkDescriptorSetAllocateInfo alloc = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        alloc.descriptorPool = frame.descPools[frame.descPoolIndex];
+        alloc.descriptorSetCount = 1;
+        alloc.pSetLayouts = &setLayout;
+        VkResult r = vkAllocateDescriptorSets(device, &alloc, &set);
+        if (r == VK_SUCCESS)
+            break;
+        if (r == VK_ERROR_OUT_OF_POOL_MEMORY || r == VK_ERROR_FRAGMENTED_POOL)
+        {
+            frame.descPoolIndex++;
+            continue;
+        }
+        Check(r, "vkAllocateDescriptorSets");
+        return;
+    }
+    for (uint32_t i = 0; i < writeCount; i++)
+        writes[i].dstSet = set;
+    vkUpdateDescriptorSets(device, writeCount, writes, 0, NULL);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &set, 0, NULL);
+}
+""",
+        1,
+    )
+    s = s.replace(
+        "    RunDeletes(frame);\n    BeginCommandBuffer(frame);",
+        "    RunDeletes(frame);\n    ResetDescriptorPools(frame);\n    BeginCommandBuffer(frame);",
+        1,
+    )
+    s = s.replace(
+        '''        else if (!HasDeviceExtension(devices[i], VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+            snprintf(why, sizeof(why), "no %s", VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        else if (!HasDeviceExtension(devices[i], VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME))
+            snprintf(why, sizeof(why), "no %s", VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+        else''',
+        '''        else if (!HasDeviceExtension(devices[i], VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+            snprintf(why, sizeof(why), "no %s", VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        else''',
+        1,
+    )
+    s = s.replace(
+        '''    const char *deviceExtensions[3] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
+    // the window's own, when the device has it (the Windows exe's VK_EXT_full_screen_exclusive, #4766)
+    const char *windowExtensionName = PortWindowVulkanDeviceExtension();
+    windowExtension = windowExtensionName && HasDeviceExtension(physicalDevice, windowExtensionName);
+    if (windowExtension)
+        deviceExtensions[2] = windowExtensionName;
+    if (trace && windowExtensionName)
+        fprintf(stderr, "renderer: Vulkan %s %s\\n", windowExtensionName, windowExtension ? "enabled" : "not there");
+    VkDeviceCreateInfo deviceInfo = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    deviceInfo.pNext = &features13;
+    deviceInfo.queueCreateInfoCount = 1;
+    deviceInfo.pQueueCreateInfos = &queueInfo;
+    deviceInfo.enabledExtensionCount = windowExtension ? 3 : 2;
+    deviceInfo.ppEnabledExtensionNames = deviceExtensions;
+    deviceInfo.pEnabledFeatures = &enabled;
+    result = vkCreateDevice(physicalDevice, &deviceInfo, NULL, &device);
+    if (result != VK_SUCCESS)
+    {
+        device = VK_NULL_HANDLE;
+        return Fail("the Vulkan device (%s) doesn't open with dynamic rendering and push descriptors (%s, %d)",
+                    properties.deviceName, ResultName(result), (int)result);
+    }
+    vkGetDeviceQueue(device, queueFamily, 0, &queue);
+    MemoryInit();
+    CacheInit();
+    // vertices and indices written in place where the device's memory is the host's (an integrated GPU, lavapipe),
+    // else copied into device-local buffers
+    sharedBuffers = (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
+                     properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) &&
+                    HasMemory(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (const char *staging = getenv("GTASA_PORT_VULKAN_STAGING"))
+        sharedBuffers = atoi(staging) == 0;
+    cmdPushDescriptorSet = (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(device, "vkCmdPushDescriptorSetKHR");''',
+        '''    const bool hasPushDescriptor = HasDeviceExtension(physicalDevice, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+    const char *deviceExtensions[3];
+    uint32_t numDeviceExtensions = 0;
+    deviceExtensions[numDeviceExtensions++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    if (hasPushDescriptor)
+        deviceExtensions[numDeviceExtensions++] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
+    // the window's own, when the device has it (the Windows exe's VK_EXT_full_screen_exclusive, #4766)
+    const char *windowExtensionName = PortWindowVulkanDeviceExtension();
+    windowExtension = windowExtensionName && HasDeviceExtension(physicalDevice, windowExtensionName);
+    if (windowExtension)
+        deviceExtensions[numDeviceExtensions++] = windowExtensionName;
+    if (trace && windowExtensionName)
+        fprintf(stderr, "renderer: Vulkan %s %s\\n", windowExtensionName, windowExtension ? "enabled" : "not there");
+    VkDeviceCreateInfo deviceInfo = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    deviceInfo.pNext = &features13;
+    deviceInfo.queueCreateInfoCount = 1;
+    deviceInfo.pQueueCreateInfos = &queueInfo;
+    deviceInfo.enabledExtensionCount = numDeviceExtensions;
+    deviceInfo.ppEnabledExtensionNames = deviceExtensions;
+    deviceInfo.pEnabledFeatures = &enabled;
+    result = vkCreateDevice(physicalDevice, &deviceInfo, NULL, &device);
+    if (result != VK_SUCCESS)
+    {
+        device = VK_NULL_HANDLE;
+        return Fail("the Vulkan device (%s) doesn't open with dynamic rendering (%s, %d)",
+                    properties.deviceName, ResultName(result), (int)result);
+    }
+    vkGetDeviceQueue(device, queueFamily, 0, &queue);
+    MemoryInit();
+    CacheInit();
+    // vertices and indices written in place where the device's memory is the host's (an integrated GPU, lavapipe),
+    // else copied into device-local buffers
+    sharedBuffers = (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
+                     properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) &&
+                    HasMemory(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (const char *staging = getenv("GTASA_PORT_VULKAN_STAGING"))
+        sharedBuffers = atoi(staging) == 0;
+    cmdPushDescriptorSet = hasPushDescriptor
+                               ? (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(device, "vkCmdPushDescriptorSetKHR")
+                               : NULL;''',
+        1,
+    )
+    s = s.replace(
+        "    setInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;",
+        "    setInfo.flags = cmdPushDescriptorSet ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0;",
+        1,
+    )
+    s = s.replace(
+        "        frames[i].chunk = 0;\n        frames[i].used = 0;\n        frames[i].submitted = false;",
+        "        frames[i].chunk = 0;\n        frames[i].used = 0;\n        frames[i].descPoolIndex = 0;\n        frames[i].submitted = false;",
+        1,
+    )
+    assert "void PushOrBindDescriptors(" in s, "RQVKDevice.cpp PushOrBindDescriptors patch failed!"
+    open(p, "w").write(s)
 
 # Optional dev-only Cheat / Test UI (--cheat-ui, OFF by default so public builds stay clean)
 if args.cheat_ui:
