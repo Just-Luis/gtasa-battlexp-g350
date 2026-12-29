@@ -54,6 +54,7 @@ os.chdir(args.root)
 TOUCHED_FILES = [
     "port/linux/CMakeLists.txt",
     "port/linux/platform/cdstream_linux.cpp",
+    "port/linux/platform/crash_report.cpp",
     "port/linux/platform/discord_presence.cpp",
     "port/linux/platform/osw_linux.cpp",
     "port/linux/platform/pads_sdl2.cpp",
@@ -2496,6 +2497,48 @@ patch_file("src/Game/Renderer/Shadows.cpp", [
         "S27b stored shadow alpha test",
         "void CShadows::RenderStoredShadows()\n{\n    CVector ShadowPos;",
         "void CShadows::RenderStoredShadows()\n{\n#ifdef PLATFORM_LINUX\n    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, (void *)rwALPHATESTFUNCTIONALWAYS);\n#endif\n    CVector ShadowPos;",
+    ),
+])
+
+# 4b. crash_report.cpp: write minimal crash header before backtrace() so faults inside stripped libmali.so still create crash-*.txt
+patch_file("port/linux/platform/crash_report.cpp", [
+    (
+        "Write crash header before backtrace() in CrashHandler",
+        """  void *sp;
+  ContextRegisters(context, &crash.pc, &sp);
+  crash.count = backtrace(crash.frames, MAX_FRAMES);""",
+        """  void *sp;
+  ContextRegisters(context, &crash.pc, &sp);
+  const char *diagnosticsPre = PortDiagnosticsLine();
+  strncpy(crash.diagnostics, diagnosticsPre ? diagnosticsPre : "",
+          sizeof(crash.diagnostics) - 1);
+  {
+    int y0, mo0, d0, h0, mi0, s0;
+    LocalTime(&y0, &mo0, &d0, &h0, &mi0, &s0);
+    Text preName;
+    preName.length = 0;
+    Append(preName, userFolder);
+    Append(preName, "/crash-");
+    AppendUnsigned(preName, y0, 10, 4);
+    AppendUnsigned(preName, mo0, 10, 2);
+    AppendUnsigned(preName, d0, 10, 2);
+    Append(preName, "-");
+    AppendUnsigned(preName, h0, 10, 2);
+    AppendUnsigned(preName, mi0, 10, 2);
+    AppendUnsigned(preName, s0, 10, 2);
+    Append(preName, ".txt");
+    strncpy(crash.path, preName.data, sizeof(crash.path) - 1);
+    int preFd = userFolder[0]
+                    ? open(crash.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)
+                    : -1;
+    if (preFd >= 0) {
+      crash.count = 0;
+      crash.first = 0;
+      WriteShortReport(preFd, false);
+      close(preFd);
+    }
+  }
+  crash.count = backtrace(crash.frames, MAX_FRAMES);""",
     ),
 ])
 

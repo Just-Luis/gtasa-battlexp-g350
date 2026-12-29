@@ -10,6 +10,19 @@ mkdir -p "$GAMEDIR/userdata" "$GAMEDIR/shaders"
 exec > "$GAMEDIR/log.txt" 2>&1
 
 export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+_has_sys_vulkan=0
+for _d in /usr/lib /usr/lib64 /usr/lib/aarch64-linux-gnu /lib /lib64 /lib/aarch64-linux-gnu; do
+	if [ -e "$_d/libvulkan.so.1" ]; then
+		_has_sys_vulkan=1
+		break
+	fi
+done
+if [ "$_has_sys_vulkan" -eq 0 ] && command -v ldconfig > /dev/null 2>&1; then
+	ldconfig -p 2>/dev/null | grep -q "libvulkan\.so\.1" && _has_sys_vulkan=1
+fi
+if [ "$_has_sys_vulkan" -eq 0 ] && [ -d "$GAMEDIR/libs-fallback" ]; then
+	export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$GAMEDIR/libs-fallback"
+fi
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
 export ALSOFT_DRIVERS="${ALSOFT_DRIVERS:-alsa}"
 export ALSOFT_CONF="$GAMEDIR/alsoft.conf"
@@ -36,14 +49,21 @@ echo "padcfg: ${SDL_GAMECONTROLLERCONFIG:-<none>}"
 
 chmod +x "$GAMEDIR/gta_sa"
 if [ -z "${GTASA_RENDERER:-}" ]; then
-	export GTASA_RENDERER=vulkan
-	"$GAMEDIR/gta_sa" --data "$GAMEDIR/data"
-	status=$?
-	if [ "$status" -ne 0 ] && grep -q "renderer: Vulkan can't start" "$GAMEDIR/log.txt" 2>/dev/null; then
-		echo "Vulkan unavailable on this driver; falling back to GLES2..."
+	if [ "$_has_sys_vulkan" -eq 0 ]; then
+		echo "No system libvulkan.so.1 found; using GLES2..."
 		export GTASA_RENDERER=gles2
 		"$GAMEDIR/gta_sa" --data "$GAMEDIR/data"
 		status=$?
+	else
+		export GTASA_RENDERER=vulkan
+		"$GAMEDIR/gta_sa" --data "$GAMEDIR/data"
+		status=$?
+		if [ "$status" -ne 0 ] && grep -qE "Vulkan.*(could not|can't|didn't) start" "$GAMEDIR/log.txt" 2>/dev/null; then
+			echo "Vulkan unavailable on this driver; falling back to GLES2..."
+			export GTASA_RENDERER=gles2
+			"$GAMEDIR/gta_sa" --data "$GAMEDIR/data"
+			status=$?
+		fi
 	fi
 else
 	"$GAMEDIR/gta_sa" --data "$GAMEDIR/data"
